@@ -14,6 +14,7 @@
 //! `android_main` runs.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use jni::objects::{JObject, JString, JValue};
 use jni::sys::jobject;
@@ -34,6 +35,18 @@ const FLAG_GRANT_READ_URI_PERMISSION: i32 = 0x0000_0001;
 const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
 const UPDATE_APK_NAME: &str = "boarding-house-treasurer-update.apk";
 const CHUNK_BYTES: usize = 1024 * 1024;
+
+// Android resumes the same Slint screen after the user leaves system settings.
+// Deliver that event to the updater on its next UI poll.
+static RESUMED: AtomicBool = AtomicBool::new(false);
+
+pub fn notify_resume() {
+    RESUMED.store(true, Ordering::Relaxed);
+}
+
+pub fn take_resume() -> bool {
+    RESUMED.swap(false, Ordering::Relaxed)
+}
 
 fn java_vm() -> Result<JavaVM, InstallError> {
     let context = ndk_context::android_context();

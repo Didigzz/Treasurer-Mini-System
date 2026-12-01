@@ -88,7 +88,7 @@ pub fn fetch_text(url: &str) -> Result<String, FailureKind> {
     if let Some(path) = local_path(url) {
         return std::fs::read_to_string(path).map_err(|_| FailureKind::Network);
     }
-    let response = get(url)?;
+    let response = get(url, Some(CHECK_TIMEOUT))?;
     response.into_string().map_err(|_| FailureKind::Network)
 }
 
@@ -103,7 +103,8 @@ pub fn open_download(url: &str) -> Result<DownloadStream, FailureKind> {
         });
     }
 
-    let response = get(url)?;
+    // A progressing APK transfer can outlast the metadata deadline.
+    let response = get(url, None)?;
     let total = response
         .header("Content-Length")
         .and_then(|value| value.parse::<u64>().ok());
@@ -113,16 +114,18 @@ pub fn open_download(url: &str) -> Result<DownloadStream, FailureKind> {
     })
 }
 
-fn get(url: &str) -> Result<ureq::Response, FailureKind> {
+fn get(url: &str, total_timeout: Option<Duration>) -> Result<ureq::Response, FailureKind> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(CHECK_TIMEOUT)
-        .timeout(CHECK_TIMEOUT)
         .redirects(5)
         .build();
 
-    match agent
-        .get(url)
+    let mut request = agent.get(url);
+    if let Some(timeout) = total_timeout {
+        request = request.timeout(timeout);
+    }
+    match request
         .set("Accept", "application/vnd.github+json")
         .set("X-GitHub-Api-Version", "2022-11-28")
         .set(

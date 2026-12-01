@@ -26,6 +26,13 @@ fn failed(kind: FailureKind) -> DownloadError {
     DownloadError::Failed(kind, None)
 }
 
+fn oversized_apk() -> DownloadError {
+    DownloadError::Failed(
+        FailureKind::Download,
+        Some("That update is larger than expected.".to_string()),
+    )
+}
+
 pub fn run(shared: &Shared, release: ReleaseInfo) {
     match download(shared, &release) {
         Ok(path) => finish(shared, UpdateStatus::Ready { release, path }),
@@ -51,10 +58,7 @@ fn download(shared: &Shared, release: &ReleaseInfo) -> Result<PathBuf, DownloadE
     let cancel = lock(shared).cancel.clone();
 
     if release.apk_size > MAX_APK_BYTES {
-        return Err(DownloadError::Failed(
-            FailureKind::Download,
-            Some("That update is larger than expected.".to_string()),
-        ));
+        return Err(oversized_apk());
     }
 
     let expected = match feed::fetch_text(&release.sha256_url) {
@@ -70,10 +74,7 @@ fn download(shared: &Shared, release: &ReleaseInfo) -> Result<PathBuf, DownloadE
         .filter(|value| *value > 0)
         .unwrap_or(release.apk_size);
     if total > MAX_APK_BYTES {
-        return Err(DownloadError::Failed(
-            FailureKind::Download,
-            Some("That update is larger than expected.".to_string()),
-        ));
+        return Err(oversized_apk());
     }
 
     let dir = crate::platform::updates_dir();
@@ -106,6 +107,11 @@ fn download(shared: &Shared, release: &ReleaseInfo) -> Result<PathBuf, DownloadE
                 return Err(failed(FailureKind::Download));
             }
         };
+        if read as u64 > MAX_APK_BYTES - downloaded {
+            drop(file);
+            let _ = std::fs::remove_file(&part);
+            return Err(oversized_apk());
+        }
         if file.write_all(&buffer[..read]).is_err() {
             drop(file);
             let _ = std::fs::remove_file(&part);

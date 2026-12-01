@@ -150,6 +150,12 @@ impl App {
             self.update_state = status;
             self.render_update_state();
         }
+        #[cfg(target_os = "android")]
+        if update::install::take_resume()
+            && matches!(self.update_state, UpdateStatus::NeedsPermission { .. })
+        {
+            self.resume_update_state();
+        }
         self.settle_install();
     }
 

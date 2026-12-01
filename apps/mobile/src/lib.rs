@@ -26,7 +26,13 @@ pub fn android_main(android_app: slint::android::AndroidApp) {
         .unwrap_or_else(|| internal.join("updates"));
 
     platform::set_android_paths(databases.join("treasurer.db"), backups, updates);
-    slint::android::init(android_app).expect("failed to initialize Slint on Android");
+    use slint::android::android_activity::{MainEvent, PollEvent};
+    slint::android::init_with_event_listener(android_app, |event| {
+        if matches!(event, PollEvent::Main(MainEvent::Resume { .. })) {
+            update::install::notify_resume();
+        }
+    })
+    .expect("failed to initialize Slint on Android");
 
     if let Err(error) = run_app() {
         eprintln!("{error:#}");
