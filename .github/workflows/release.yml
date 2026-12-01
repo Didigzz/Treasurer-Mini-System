@@ -174,9 +174,14 @@ jobs:
         run: |
           set -euo pipefail
           apk="${{ steps.apk.outputs.path }}"
+          # The printed QR points at releases/latest/download/<stable filename>.
+          stable_apk="boarding-house-treasurer.apk"
+          cp "$apk" "$stable_apk"
+          sha256sum "$stable_apk" > "$stable_apk.sha256"
+          assets=("$apk" "$apk.sha256" "$stable_apk" "$stable_apk.sha256")
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$apk" "$apk.sha256" --clobber
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$apk" "$apk.sha256" \
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
               --title "$GITHUB_REF_NAME" --generate-notes
           fi

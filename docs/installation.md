@@ -4,6 +4,10 @@ The phone app is `apps/mobile`, written in Rust with Slint. It is built and pack
 Cargo + [xbuild](https://github.com/rust-mobile/xbuild); there is no Gradle project, no
 `gradlew`, and no `expo prebuild` step.
 
+## Download the Android app
+
+[Download the latest signed APK](https://github.com/Didigzz/Treasurer-Mini-System/releases/latest/download/boarding-house-treasurer.apk) or print the [Android download poster](android-download.svg) for the noticeboard. The QR code uses the same link for every release.
+
 ## Prerequisites
 
 - Rust with the Android target:
@@ -153,7 +157,8 @@ APK asset and a sidecar named exactly `<apk file name>.sha256` (first 64-hex tok
 `apps/mobile/manifest.yaml`, the version fields in `apps/mobile/Cargo.toml`, and
 `VERSION_NAME`/`VERSION_CODE` in `apps/mobile/src/version.rs`, refreshes `Cargo.lock`,
 commits that bump to `main`, then builds and signs the APK, checks its `versionCode`, and
-uploads both files to the GitHub Release. Re-running a tag is safe: the bump is skipped
+uploads the versioned APK and a fixed-name copy (`boarding-house-treasurer.apk`), each
+with a matching `.sha256` file. Re-running a tag is safe: the bump is skipped
 when `main` already carries that version, and release assets are replaced.
 
 ### CI secrets
