@@ -1,13 +1,26 @@
-//! Compiled-in app version. One source of truth for the updater and the
-//! Settings footer; the Android manifest must agree (see the test below).
+//! Release metadata for desktop builds, and the installed package version on Android.
 
 pub const VERSION_NAME: &str = "1.4.3";
 pub const VERSION_CODE: i32 = 8;
 pub const APP_LABEL: &str = "Boarding House Treasurer";
 
-/// "Boarding House Treasurer 1.4.1"
-pub fn version_label() -> String {
-    format!("{APP_LABEL} {VERSION_NAME}")
+pub struct InstalledVersion {
+    pub name: String,
+    pub code: i64,
+}
+
+pub fn installed() -> Result<InstalledVersion, String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::update::install::installed_version().map_err(|err| format!("{err:?}"))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(InstalledVersion {
+            name: VERSION_NAME.to_string(),
+            code: i64::from(VERSION_CODE),
+        })
+    }
 }
 
 #[cfg(test)]

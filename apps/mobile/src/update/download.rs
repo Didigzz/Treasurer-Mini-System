@@ -35,7 +35,14 @@ fn oversized_apk() -> DownloadError {
 
 pub fn run(shared: &Shared, release: ReleaseInfo) {
     match download(shared, &release) {
-        Ok(path) => finish(shared, UpdateStatus::Ready { release, path }),
+        Ok(path) => finish(
+            shared,
+            UpdateStatus::Ready {
+                release,
+                path,
+                incomplete: false,
+            },
+        ),
         Err(DownloadError::Cancelled) => finish(
             shared,
             UpdateStatus::Available {

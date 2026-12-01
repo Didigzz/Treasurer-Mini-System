@@ -22,7 +22,7 @@ use treasurer_core::money;
 use self::bills::{Pick, ShareEntry};
 
 use crate::update::UpdateStatus;
-use crate::version;
+
 use crate::AppWindow;
 
 pub fn run() -> Result<()> {
@@ -117,7 +117,7 @@ struct App {
     update: Option<crate::update::Shared>,
     update_state: UpdateStatus,
     update_last_checked: Option<std::time::Instant>,
-    install_started: Option<std::time::Instant>,
+
     update_timer: slint::Timer,
 }
 
@@ -186,7 +186,7 @@ impl App {
             update: None,
             update_state: UpdateStatus::Idle,
             update_last_checked: None,
-            install_started: None,
+
             update_timer: slint::Timer::default(),
         }
     }
@@ -258,7 +258,7 @@ impl App {
             .collect();
         self.ui()
             .set_month_names(ModelRc::new(VecModel::from(month_names)));
-        self.ui().set_app_version(version::version_label().into());
+
         self.ui().set_screen_title("Dashboard".into());
         self.start_updates();
     }

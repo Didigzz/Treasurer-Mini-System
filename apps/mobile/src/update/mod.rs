@@ -17,7 +17,6 @@ use std::time::Instant;
 
 use treasurer_core::update::ReleaseInfo;
 
-use crate::version;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
@@ -30,6 +29,7 @@ pub enum FailureKind {
     ChecksumMismatch,
     Download,
     Write,
+    InstalledVersionUnknown,
     InstallBlocked,
     InstallSignatureMismatch,
     InstallFailed,
@@ -60,6 +60,7 @@ pub enum UpdateStatus {
     Ready {
         release: ReleaseInfo,
         path: PathBuf,
+        incomplete: bool,
     },
     Installing {
         release: ReleaseInfo,
@@ -112,9 +113,40 @@ pub(super) fn finish(shared: &Shared, status: UpdateStatus) {
     state.running = false;
 }
 
+/// Shared by feed checks and installer reconciliation. Only a strictly newer
+/// release may be downloaded or offered for installation.
+pub fn installed_status(release: &ReleaseInfo, installed: i64) -> Option<UpdateStatus> {
+    use std::cmp::Ordering;
+    match installed.cmp(&release.version_code) {
+        Ordering::Less => None,
+        Ordering::Equal => Some(UpdateStatus::UpToDate {
+            latest: release.version_name.clone(),
+            code: installed,
+        }),
+        Ordering::Greater => Some(UpdateStatus::Ahead {
+            latest_name: release.version_name.clone(),
+            installed,
+            latest: release.version_code,
+        }),
+    }
+}
+
+/// Resolve a return from the system installer even when the app process survived.
+pub fn after_install(release: ReleaseInfo, path: PathBuf, installed: i64) -> UpdateStatus {
+    if let Some(status) = installed_status(&release, installed) {
+        let _ = std::fs::remove_file(path);
+        return status;
+    }
+    UpdateStatus::Ready {
+        release,
+        path,
+        incomplete: true,
+    }
+}
+
 /// Starts a feed check. Returns false when a check or download is already
 /// running, so the Check button can never start concurrent work.
-pub fn spawn_check(shared: Shared) -> bool {
+pub fn spawn_check(shared: Shared, installed: i64) -> bool {
     {
         let mut state = lock(&shared);
         if state.running {
@@ -138,24 +170,8 @@ pub fn spawn_check(shared: Shared) -> bool {
                 },
             ),
             Ok(release) => {
-                let installed = version::VERSION_CODE as i64;
-                if release.version_code == installed {
-                    finish(
-                        &shared,
-                        UpdateStatus::UpToDate {
-                            latest: release.version_name,
-                            code: installed,
-                        },
-                    );
-                } else if release.version_code < installed {
-                    finish(
-                        &shared,
-                        UpdateStatus::Ahead {
-                            latest_name: release.version_name,
-                            installed,
-                            latest: release.version_code,
-                        },
-                    );
+                if let Some(status) = installed_status(&release, installed) {
+                    finish(&shared, status);
                 } else {
                     set_status(
                         &shared,
@@ -198,4 +214,43 @@ pub fn spawn_download(shared: Shared, release: ReleaseInfo) -> bool {
 /// returns the state to `Available { cancelled: true }`.
 pub fn request_cancel(shared: &Shared) {
     lock(shared).cancel.store(true, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installer_return_uses_installed_build_and_cleans_only_completed_downloads() {
+        let release = ReleaseInfo {
+            version_name: "1.4.3".into(),
+            version_code: 8,
+            tag_name: "v1.4.3+8".into(),
+            apk_name: "update.apk".into(),
+            apk_url: String::new(),
+            apk_size: 1,
+            sha256_url: String::new(),
+            summary: String::new(),
+            html_url: String::new(),
+        };
+        let dir = std::env::temp_dir().join(format!("treasurer-install-test-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("verified.apk");
+        std::fs::write(&path, b"x").unwrap();
+        assert!(matches!(
+            after_install(release.clone(), path.clone(), 7),
+            UpdateStatus::Ready { incomplete: true, .. }
+        ));
+        assert!(path.exists());
+        assert!(matches!(
+            after_install(release.clone(), path.clone(), 8),
+            UpdateStatus::UpToDate { code: 8, .. }
+        ));
+        assert!(!path.exists());
+        assert!(matches!(
+            after_install(release, path, 9),
+            UpdateStatus::Ahead { installed: 9, latest: 8, .. }
+        ));
+        std::fs::remove_dir(dir).unwrap();
+    }
 }

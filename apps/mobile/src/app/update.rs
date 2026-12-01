@@ -23,23 +23,41 @@ impl App {
     /// Called once at startup: installs the version label, clears stale
     /// downloads, renders `Idle`, and starts the silent launch check.
     pub(super) fn start_updates(&mut self) {
-        self.ui().set_update_installed(
-            format!(
-                "{} ({})",
-                version::VERSION_NAME,
-                version::VERSION_CODE
-            )
-            .into(),
-        );
         crate::platform::cleanup_updates_dir();
         self.render_update_state();
         self.check_for_updates();
     }
 
     pub(super) fn check_for_updates(&mut self) {
+        let Some(installed) = self.refresh_installed_version() else {
+            return;
+        };
         let shared = self.shared_update();
-        update::spawn_check(shared);
+        update::spawn_check(shared, installed.code);
         self.poll_updates();
+    }
+
+    /// Both labels and all comparisons use the version Android actually installed.
+    fn refresh_installed_version(&mut self) -> Option<version::InstalledVersion> {
+        let ui = self.ui();
+        match version::installed() {
+            Ok(installed) => {
+                ui.set_app_version(format!("{} {}", version::APP_LABEL, installed.name).into());
+                ui.set_update_installed(format!("{} ({})", installed.name, installed.code).into());
+                Some(installed)
+            }
+            Err(reason) => {
+                eprintln!("Unable to read installed version: {reason}");
+                ui.set_app_version(version::APP_LABEL.into());
+                ui.set_update_installed("Unknown".into());
+                self.set_update_state(UpdateStatus::Failed {
+                    kind: FailureKind::InstalledVersionUnknown,
+                    raw: None,
+                    release: None,
+                });
+                None
+            }
+        }
     }
 
     pub(super) fn retry_update(&mut self) {
@@ -50,6 +68,13 @@ impl App {
         } = self.update_state.clone()
         {
             if matches!(kind, FailureKind::Download | FailureKind::ChecksumMismatch) {
+                let Some(installed) = self.refresh_installed_version() else {
+                    return;
+                };
+                if let Some(status) = update::installed_status(&release, installed.code) {
+                    self.set_update_state(status);
+                    return;
+                }
                 let shared = self.shared_update();
                 update::spawn_download(shared, release);
                 self.poll_updates();
@@ -74,21 +99,28 @@ impl App {
     }
 
     pub(super) fn install_update(&mut self) {
-        let UpdateStatus::Ready { release, path } = self.update_state.clone() else {
+        let UpdateStatus::Ready { release, path, .. } = self.update_state.clone() else {
             return;
         };
 
         #[cfg(target_os = "android")]
         {
+            let Some(installed) = self.refresh_installed_version() else {
+                return;
+            };
+            if let Some(status) = update::installed_status(&release, installed.code) {
+                let _ = std::fs::remove_file(path);
+                self.set_update_state(status);
+                return;
+            }
             if !update::install::can_request_package_installs() {
                 self.set_update_state(UpdateStatus::NeedsPermission { release, path });
                 return;
             }
+            // Only a subsequent Resume can be a return from this handoff.
+            update::install::take_resume();
             match update::install::install_apk(&path) {
-                Ok(()) => {
-                    self.install_started = Some(std::time::Instant::now());
-                    self.set_update_state(UpdateStatus::Installing { release, path });
-                }
+                Ok(()) => self.set_update_state(UpdateStatus::Installing { release, path }),
                 Err(update::install::InstallError::Permission) => {
                     self.set_update_state(UpdateStatus::NeedsPermission { release, path });
                 }
@@ -118,19 +150,35 @@ impl App {
     /// granted permission turns back into an enabled Install button without a
     /// second download.
     pub(super) fn resume_update_state(&mut self) {
-        let UpdateStatus::NeedsPermission { release, path } = self.update_state.clone() else {
-            self.render_update_state();
-            return;
-        };
-
         #[cfg(target_os = "android")]
-        if update::install::can_request_package_installs() {
-            self.set_update_state(UpdateStatus::Ready { release, path });
-            return;
+        match self.update_state.clone() {
+            UpdateStatus::Installing { release, path } => {
+                if let Some(installed) = self.refresh_installed_version() {
+                    self.set_update_state(update::after_install(release, path, installed.code));
+                }
+                return;
+            }
+            UpdateStatus::NeedsPermission { release, path }
+            | UpdateStatus::Ready { release, path, .. } => {
+                let Some(installed) = self.refresh_installed_version() else {
+                    return;
+                };
+                if let Some(status) = update::installed_status(&release, installed.code) {
+                    let _ = std::fs::remove_file(path);
+                    self.set_update_state(status);
+                } else if matches!(self.update_state, UpdateStatus::NeedsPermission { .. })
+                    && update::install::can_request_package_installs()
+                {
+                    self.set_update_state(UpdateStatus::Ready {
+                        release,
+                        path,
+                        incomplete: false,
+                    });
+                }
+                return;
+            }
+            _ => {}
         }
-
-        #[cfg(not(target_os = "android"))]
-        let _ = (release, path);
         self.render_update_state();
     }
 
@@ -151,28 +199,9 @@ impl App {
             self.render_update_state();
         }
         #[cfg(target_os = "android")]
-        if update::install::take_resume()
-            && matches!(self.update_state, UpdateStatus::NeedsPermission { .. })
-        {
+        if update::install::take_resume() {
             self.resume_update_state();
         }
-        self.settle_install();
-    }
-
-    /// After the installer handoff the process usually dies. If it survives,
-    /// return to `Ready` and keep the APK so Install can be tapped again.
-    fn settle_install(&mut self) {
-        let Some(started) = self.install_started else {
-            return;
-        };
-        if started.elapsed().as_secs() < 5 {
-            return;
-        }
-        self.install_started = None;
-        let UpdateStatus::Installing { release, path } = self.update_state.clone() else {
-            return;
-        };
-        self.set_update_state(UpdateStatus::Ready { release, path });
     }
 
     fn set_update_state(&mut self, status: UpdateStatus) {
@@ -188,6 +217,10 @@ impl App {
 
     pub(super) fn render_update_state(&mut self) {
         let state = self.update_state.clone();
+        #[cfg(target_os = "android")]
+        if matches!(state, UpdateStatus::UpToDate { .. } | UpdateStatus::Ahead { .. }) {
+            update::install::cleanup_staged_apk();
+        }
         let status: String;
         let mut summary = String::new();
         let mut detail = String::new();
@@ -219,8 +252,7 @@ impl App {
             } => {
                 status = "You're on a newer build than the latest release.".to_string();
                 detail = format!(
-                    "Installed {} ({installed}) · latest release {latest_name} ({latest})",
-                    version::VERSION_NAME
+                    "Installed build {installed} · latest release {latest_name} ({latest})"
                 );
                 can_check = true;
             }
@@ -264,7 +296,7 @@ impl App {
                 );
                 detail = "Leaving Settings cancels the download.".to_string();
             }
-            UpdateStatus::Ready { release, .. } => {
+            UpdateStatus::Ready { release, incomplete, .. } => {
                 summary = release.summary.clone();
                 detail = format!(
                     "Version {} · {}",
@@ -275,10 +307,15 @@ impl App {
 
                 #[cfg(target_os = "android")]
                 {
-                    status = "Update ready to install.".to_string();
+                    status = if *incomplete {
+                        "Android still reports the previous version. You can retry the update."
+                    } else {
+                        "Update ready to install."
+                    }.to_string();
                 }
                 #[cfg(not(target_os = "android"))]
                 {
+                    let _ = incomplete;
                     status =
                         "Update downloaded. Installing is only supported on Android.".to_string();
                 }
@@ -398,6 +435,12 @@ fn failure_copy(kind: FailureKind) -> (&'static str, &'static str, bool, bool) {
             "Couldn't save the update.",
             "The phone may be low on storage.",
             true,
+            true,
+        ),
+        FailureKind::InstalledVersionUnknown => (
+            "Couldn't verify the installed version.",
+            "Check again before installing the update.",
+            false,
             true,
         ),
         FailureKind::InstallBlocked => (
