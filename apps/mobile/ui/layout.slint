@@ -2,9 +2,9 @@
 // floating pill navigation and its menu.
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Tone, Responsive } from "theme.slint";
+import { Theme, Responsive } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Divider, IconButton, Metric } from "components.slint";
+import { Divider, IconButton } from "components.slint";
 
 export { Responsive }
 
@@ -121,55 +121,78 @@ export component ListRow inherits Rectangle {
     }
 }
 
-// Collected / Expected / Change due. Three columns on regular phones, stacked
-// label-value rows on narrow ones so currency amounts are never truncated.
-export component SummaryMetrics {
+export component AmountRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <color> value-color: Theme.text;
+
+    spacing: Theme.space-2;
+    Text {
+        text: root.label;
+        font-size: Theme.text-sub;
+        color: Theme.text-muted;
+    }
+    Text {
+        text: root.value;
+        min-width: 0px;
+        horizontal-stretch: 1;
+        horizontal-alignment: right;
+        font-size: Theme.text-sub;
+        font-weight: Theme.weight-semibold;
+        color: root.value-color;
+        wrap: word-wrap;
+    }
+}
+
+export component AmountGroup inherits VerticalLayout {
+    in property <[{ label: string, value: string, ink: color }]> items;
+    // Use the deepest card padding so deciding the layout doesn't depend on measuring its children.
+    private property <length> available: Responsive.width - 2 * (Responsive.gutter + Theme.space-5);
+    private property <bool> columns: available >= items.length * 176px + (items.length - 1) * Theme.space-3;
+
+    if !root.columns : VerticalLayout {
+        spacing: Theme.space-1;
+        for item in root.items : AmountRow {
+            label: item.label;
+            value: item.value;
+            value-color: item.ink;
+        }
+    }
+    if root.columns : HorizontalLayout {
+        spacing: Theme.space-3;
+        for item in root.items : VerticalLayout {
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: item.label;
+                font-size: Theme.text-caption;
+                color: Theme.text-muted;
+                horizontal-alignment: right;
+            }
+            Text {
+                text: item.value;
+                font-size: Theme.text-headline;
+                font-weight: Theme.weight-semibold;
+                color: item.ink;
+                horizontal-alignment: right;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+export component SummaryMetrics inherits AmountGroup {
     in property <string> collected;
     in property <string> expected;
     in property <string> change;
 
-    VerticalLayout {
-        if !Responsive.compact : HorizontalLayout {
-            spacing: Theme.space-3;
-            Metric {
-                horizontal-stretch: 1;
-                label: "Collected";
-                value: root.collected;
-                tone: Tone.success;
-            }
-            Metric {
-                horizontal-stretch: 1;
-                label: "Expected";
-                value: root.expected;
-            }
-            Metric {
-                horizontal-stretch: 1;
-                label: "Change due";
-                value: root.change;
-            }
-        }
-        if Responsive.compact : VerticalLayout {
-            spacing: Theme.space-2;
-            for item in [
-                { label: "Collected", value: root.collected },
-                { label: "Expected", value: root.expected },
-                { label: "Change due", value: root.change },
-            ] : HorizontalLayout {
-                Text {
-                    text: item.label;
-                    horizontal-stretch: 1;
-                    font-size: Theme.text-sub;
-                    color: Theme.text-muted;
-                }
-                Text {
-                    text: item.value;
-                    font-size: Theme.text-sub;
-                    font-weight: Theme.weight-semibold;
-                    color: Theme.text;
-                }
-            }
-        }
-    }
+    items: [
+        { label: "Payments applied", value: root.collected, ink: Theme.success },
+        { label: "Total billed", value: root.expected, ink: Theme.text },
+        { label: "Change to return", value: root.change, ink: Theme.text },
+    ];
 }
 
 // ---------------------------------------------------------------------------

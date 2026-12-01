@@ -1,5 +1,5 @@
 import { Theme, Tone, Icon, Icons, Card, TapCard, StatusPill, ProgressBar, SectionHeader, EmptyState } from "../components.slint";
-import { Page, Section } from "../layout.slint";
+import { Page, Section, AmountRow, AmountGroup } from "../layout.slint";
 import { HistoryRow } from "../models.slint";
 
 export component HistoryScreen {
@@ -28,9 +28,9 @@ export component HistoryScreen {
             }
 
             for row[i] in root.history : TapCard {
-                label: row.period + ", " + row.bills + ", " + row.applied + " of " + row.expected + " collected"
-                    + ", cash " + row.cash-collected + ", online " + row.online-collected
-                    + (row.settled ? ", settled" : ", " + row.outstanding + " outstanding");
+                label: row.period + ", " + row.bills + ", payments applied " + row.applied + ", total billed " + row.expected
+                    + ", cash payments applied " + row.cash-collected + ", online payments applied " + row.online-collected
+                    + (row.settled ? ", settled" : ", remaining balance " + row.outstanding);
                 clicked => { root.open-history(i); }
 
                 VerticalLayout {
@@ -63,7 +63,7 @@ export component HistoryScreen {
                                 overflow: elide;
                             }
                             Text {
-                                text: row.bills + " · " + row.expected + " expected";
+                                text: row.bills;
                                 font-size: Theme.text-sub;
                                 color: Theme.text-muted;
                                 overflow: elide;
@@ -88,44 +88,26 @@ export component HistoryScreen {
                         tone: row.settled ? Tone.success : Tone.accent;
                     }
 
-                    HorizontalLayout {
-                        spacing: Theme.space-2;
-                        Text {
-                            text: row.applied + " collected";
-                            font-size: Theme.text-sub;
-                            font-weight: Theme.weight-semibold;
-                            color: Theme.text;
+                    VerticalLayout {
+                        spacing: Theme.space-1;
+                        AmountGroup {
+                            items: [
+                                { label: "Payments applied", value: row.applied, ink: Theme.text },
+                                { label: "Total billed", value: row.expected, ink: Theme.text },
+                            ];
                         }
-                        Text {
-                            text: row.settled ? "" : row.outstanding + " outstanding";
-                            horizontal-stretch: 1;
-                            horizontal-alignment: right;
-                            font-size: Theme.text-sub;
-                            font-weight: Theme.weight-medium;
-                            color: Theme.danger;
+                        if !row.settled : AmountRow {
+                            label: "Remaining balance";
+                            value: row.outstanding;
+                            value-color: Theme.danger;
                         }
                     }
 
-                    // How the month's collected money arrived.
-                    HorizontalLayout {
-                        spacing: Theme.space-2;
-                        Text {
-                            text: "Cash " + row.cash-collected;
-                            font-size: Theme.text-sub;
-                            color: Theme.text-muted;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: "·";
-                            font-size: Theme.text-sub;
-                            color: Theme.text-faint;
-                        }
-                        Text {
-                            text: "Online " + row.online-collected;
-                            font-size: Theme.text-sub;
-                            color: Theme.text-muted;
-                            overflow: elide;
-                        }
+                    AmountGroup {
+                        items: [
+                            { label: "Cash payments applied", value: row.cash-collected, ink: Theme.text-muted },
+                            { label: "Online payments applied", value: row.online-collected, ink: Theme.text-muted },
+                        ];
                     }
                 }
             }

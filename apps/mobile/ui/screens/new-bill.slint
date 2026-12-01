@@ -56,11 +56,14 @@ export component NewBillScreen {
     callback go-settings();
     callback go-boarders();
 
+    // Below this list width the checkbox, gaps and 128px editor leave too little room for a name.
+    property <bool> stack-amount: Responsive.width - 2 * Responsive.gutter < 400px;
+
     // "17 of 20 selected"; never hidden, even at zero.
     property <string> count-label: root.picks-total-count == 0
         ? "0 selected"
         : root.picks-selected-count + " of " + root.picks-total-count + " selected";
-    property <string> select-all-label: "Select all tenants, " + root.count-label
+    property <string> select-all-label: "Select all boarders, " + root.count-label
         + (root.picks-some-selected ? ", partially selected"
             : root.picks-all-selected ? ", selected" : ", not selected");
 
@@ -97,7 +100,7 @@ export component NewBillScreen {
                         }
 
                         TextField {
-                            label: "Total amount";
+                            label: "Bill amount";
                             placeholder: "0.00";
                             text <=> root.bill-total;
                         }
@@ -187,36 +190,47 @@ export component NewBillScreen {
                         label: pick.name + (pick.selected ? ", selected" : ", not selected");
                         clicked => { root.pick-toggle(i); }
 
-                        HorizontalLayout {
+                        VerticalLayout {
                             padding-left: Theme.space-4;
                             padding-right: Theme.space-3;
                             padding-top: Theme.space-2;
                             padding-bottom: Theme.space-2;
-                            spacing: Theme.space-3;
+                            spacing: Theme.space-1;
 
-                            VerticalLayout {
-                                alignment: center;
-                                Checkmark { checked: pick.selected; }
+                            HorizontalLayout {
+                                min-height: 48px;
+                                spacing: Theme.space-3;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    pick-check := Checkmark { checked: pick.selected; }
+                                }
+                                Text {
+                                    text: pick.name;
+                                    min-width: 0px;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                    font-size: Theme.text-body;
+                                    font-weight: pick.selected ? Theme.weight-semibold : Theme.weight-regular;
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                    max-lines: 2;
+                                    overflow: elide;
+                                }
+                                if pick.selected && !root.stack-amount : TextField {
+                                    width: 128px;
+                                    placeholder: "Equal";
+                                    text: pick.amount;
+                                    edited(value) => { root.pick-amount(i, value); }
+                                }
                             }
-                            Text {
-                                text: pick.name;
-                                horizontal-stretch: 1;
-                                // 88px floor: the name wraps to a second line
-                                // before it is squeezed to a couple of glyphs.
-                                min-width: 88px;
-                                vertical-alignment: center;
-                                font-size: Theme.text-body;
-                                font-weight: pick.selected ? Theme.weight-semibold : Theme.weight-regular;
-                                color: Theme.text;
-                                wrap: word-wrap;
-                                max-lines: 2;
-                                overflow: elide;
-                            }
-                            if pick.selected : TextField {
-                                width: Responsive.compact ? 104px : 128px;
-                                placeholder: "Equal";
-                                text: pick.amount;
-                                edited(value) => { root.pick-amount(i, value); }
+                            if pick.selected && root.stack-amount : HorizontalLayout {
+                                padding-left: pick-check.width + Theme.space-3;
+                                TextField {
+                                    placeholder: "Equal";
+                                    text: pick.amount;
+                                    edited(value) => { root.pick-amount(i, value); }
+                                }
                             }
                         }
                     }

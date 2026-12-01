@@ -23,6 +23,7 @@ impl Treasurer {
         Ok(AppSettings {
             currency_code: currency,
             allow_centavos,
+            dark_mode: self.setting("dark_mode")?.as_deref() == Some("true"),
             last_backup_at,
         })
     }
@@ -49,6 +50,10 @@ impl Treasurer {
 
     pub fn set_allow_centavos(&self, allow: bool) -> Result<()> {
         self.set_setting("allow_centavos", if allow { "true" } else { "false" })
+    }
+
+    pub fn set_dark_mode(&self, dark: bool) -> Result<()> {
+        self.set_setting("dark_mode", if dark { "true" } else { "false" })
     }
 
     pub fn set_last_backup_at(&self, value: &str) -> Result<()> {

@@ -13,7 +13,7 @@ export component PaymentItem inherits ListRow {
     callback open-payment();
 
     tappable: true;
-    label: root.payment.title + ", " + root.payment.amount + ", " + root.payment.payment-type + ", " + root.payment.status + (root.payment.voided ? ", undone" : ", opens payment detail");
+    label: root.payment.title + ", amount received " + root.payment.amount + ", payment method " + root.payment.payment-type + ", " + root.payment.status + (root.payment.voided ? "" : ", opens payment detail");
     clicked => { root.open-payment(); }
 
     VerticalLayout {
@@ -89,6 +89,17 @@ export component PaymentItem inherits ListRow {
     }
 }
 
+component SharePayButton inherits AppButton {
+    in property <ShareRow> share;
+    text: "Pay";
+    compact: true;
+    min-width: 52px;
+    height: 44px;
+    kind: share.has-balance ? ButtonKind.primary : ButtonKind.secondary;
+    describe: "Record payment for " + share.name + ", "
+        + (share.has-balance ? "remaining balance " + share.balance : "fully paid");
+}
+
 // The name, status and money lines of a share row. `stacked` is set on narrow
 // phones: the name takes the full width (up to two lines) and the status pill
 // moves onto the line under it, beside the balance state.
@@ -160,7 +171,7 @@ component ShareInfo inherits VerticalLayout {
                 tone: Theme.status-tone(root.share.status);
             }
             Text {
-                text: root.share.has-balance ? root.share.balance + " left to pay" : "Fully paid";
+                text: root.share.has-balance ? "Remaining balance: " + root.share.balance : "Fully paid";
                 horizontal-stretch: 1;
                 vertical-alignment: center;
                 font-size: Theme.text-sub;
@@ -172,13 +183,13 @@ component ShareInfo inherits VerticalLayout {
     }
 
     if !root.stacked : Text {
-        text: root.share.has-balance ? root.share.balance + " left to pay" : "Fully paid";
+        text: root.share.has-balance ? "Remaining balance: " + root.share.balance : "Fully paid";
         font-size: Theme.text-sub;
         font-weight: Theme.weight-medium;
         color: root.share.has-balance ? Theme.danger : Theme.success;
     }
     Text {
-        text: root.share.paid + " paid of " + root.share.due;
+        text: "Amount received: " + root.share.paid + " · Base share: " + root.share.due;
         font-size: Theme.text-sub;
         color: Theme.text-muted;
         overflow: elide;
@@ -216,7 +227,7 @@ export component BillScreen {
     in property <string> detail-change;
     in property <float> detail-progress;
     in property <[ShareRow]> shares;
-    in property <[PaymentRow]> payments;
+
 
     in-out property <string> share-filter: "";
     in-out property <int> share-filter-mode: 0;
@@ -227,8 +238,7 @@ export component BillScreen {
     in property <int> share-visible-count: 0;
 
     callback pay(int);
-    callback undo-payment(int);
-    callback return-change(int);
+
     callback archive-bill();
     callback delete-bill();
     callback set-share-filter(string);
@@ -236,7 +246,7 @@ export component BillScreen {
     callback set-share-type-filter(int);
     callback edit-share(int);
     callback manage-shares();
-    callback open-payment(int);
+
     callback return-share-change(int);
 
     Page {
@@ -281,7 +291,7 @@ export component BillScreen {
                 VerticalLayout {
                     spacing: 2px;
                     Text {
-                        text: "Outstanding";
+                        text: "Remaining balance";
                         font-size: Theme.text-sub;
                         font-weight: Theme.weight-medium;
                         color: Theme.text-muted;
@@ -336,7 +346,7 @@ export component BillScreen {
                 Segmented {
                     options: ["All", "Cash", "Online"];
                     selected: root.share-type-filter;
-                    label: "Filter shares by payment type";
+                    label: "Filter shares by payment method";
                     select(i) => { root.set-share-type-filter(i); }
                 }
                 if root.share-type-filter != 0 : HorizontalLayout {
@@ -378,18 +388,17 @@ export component BillScreen {
                 for share[i] in root.shares : ListRow {
                     show-divider: i > 0;
                     tappable: false;
-                    label: share.name + ", " + share.status + ", balance " + share.balance
+                    label: share.name + ", " + share.status + ", remaining balance " + share.balance
                         + (share.has-charge ? ", includes " + share.charge + " additional charge" : "")
                         + ", opens share editor";
 
-                    // Narrow phones stack the info and give Pay the full width, so
-                    // the name is never squeezed by the action column.
+                    // On narrow phones Pay sits below the details so long names can wrap.
                     VerticalLayout {
                         padding-left: Theme.space-4;
                         padding-right: Theme.space-3;
                         padding-top: Theme.space-3;
                         padding-bottom: Theme.space-3;
-                        spacing: Theme.space-3;
+                        spacing: Theme.space-2;
 
                         HorizontalLayout {
                             spacing: Theme.space-3;
@@ -401,77 +410,46 @@ export component BillScreen {
                                 border-radius: Theme.radius-md;
                                 background: left-touch.pressed ? Theme.surface-pressed : transparent;
                                 accessible-role: button;
-                                accessible-label: share.name + ", " + share.status + ", balance " + share.balance
+                                accessible-label: share.name + ", " + share.status + ", remaining balance " + share.balance
                                     + (share.has-charge ? ", includes " + share.charge + " additional charge" : "")
                                     + ", opens share editor";
                                 accessible-action-default => { root.edit-share(i); }
 
                                 animate background { duration: Theme.fast; }
 
+                                // Leave the change action above the row's edit target.
+                                left-touch := TouchArea {
+                                    clicked => { root.edit-share(i); }
+                                }
+
                                 ShareInfo {
                                     share: share;
                                     stacked: Responsive.compact;
                                     return-change => { root.return-share-change(i); }
                                 }
-
-                                left-touch := TouchArea {
-                                    clicked => { root.edit-share(i); }
-                                }
                             }
 
                             if !Responsive.compact : VerticalLayout {
                                 alignment: center;
-                                AppButton {
-                                    text: "Pay";
-                                    icon: Icons.cash;
-                                    compact: true;
-                                    kind: share.has-balance ? ButtonKind.primary : ButtonKind.secondary;
-                                    describe: "Pay " + share.name + ", "
-                                        + (share.has-balance ? share.balance + " left to pay" : "fully paid");
+                                SharePayButton {
+                                    share: share;
                                     clicked => { root.pay(i); }
                                 }
                             }
                         }
 
-                        if Responsive.compact : AppButton {
-                            text: "Pay";
-                            icon: Icons.cash;
-                            horizontal-stretch: 1;
-                            kind: share.has-balance ? ButtonKind.primary : ButtonKind.secondary;
-                            describe: "Pay " + share.name + ", "
-                                + (share.has-balance ? share.balance + " left to pay" : "fully paid");
-                            clicked => { root.pay(i); }
+                        if Responsive.compact : HorizontalLayout {
+                            alignment: end;
+                            SharePayButton {
+                                share: share;
+                                clicked => { root.pay(i); }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // ---- Payments ----
-        Section {
-            SectionHeader {
-                title: "Payments";
-                caption: root.payments.length == 0 ? "" : root.payments.length == 1 ? "1 payment, newest first" : root.payments.length + " payments, newest first";
-            }
-            if root.payments.length == 0 : Card {
-                EmptyState {
-                    icon: Icons.cash;
-                    title: "No payments yet";
-                    body: "Payments you record on a share appear here.";
-                }
-            }
-            if root.payments.length > 0 : ListCard {
-                for payment[i] in root.payments : PaymentItem {
-                    show-divider: i > 0;
-                    payment: payment;
-                    actions: true;
-                    allow-undo: !root.detail-archived;
-                    return-change => { root.return-change(i); }
-                    undo => { root.undo-payment(i); }
-                    open-payment => { root.open-payment(i); }
-                }
-            }
-        }
 
         // ---- Archive ----
         VerticalLayout {

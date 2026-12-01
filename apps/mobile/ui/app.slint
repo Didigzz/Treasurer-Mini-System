@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
 import { BillRow, BalanceRow, BoarderRow, ShareRow, PaymentRow, HistoryRow, TypeRow, PickRow, ShareSplitPreviewRow, SharePaymentRow, CalendarDay, ManageRow } from "models.slint";
 import { Theme, Tone, Icons, AppButton, ButtonKind, TextField, SelectField, Banner, Sheet, SheetOption, SectionHeader, StatusPill, CalendarSheet, OverpaymentDialog, UndoPaymentDialog, DetailRow, Segmented } from "components.slint";
 import { Responsive, TopBar, PillNav, MenuItem, ListCard, ListRow } from "layout.slint";
@@ -9,6 +9,7 @@ import { SettingsScreen } from "screens/settings.slint";
 import { NewBillScreen } from "screens/new-bill.slint";
 import { BillScreen } from "screens/bill.slint";
 import { LedgerScreen } from "screens/ledger.slint";
+import { PaymentReceipt } from "payment-receipt.slint";
 
 export { BillRow, BalanceRow, BoarderRow, ShareRow, PaymentRow, HistoryRow, TypeRow, PickRow, ShareSplitPreviewRow, SharePaymentRow, CalendarDay, ManageRow } from "models.slint";
 
@@ -165,6 +166,8 @@ export component AppWindow inherits Window {
     in property <string> share-edit-footer: "";
     in property <bool> share-edit-locked: false;
     in property <bool> share-edit-archived: false;
+    in property <bool> share-has-receipt: false;
+    out property <bool> share-editor-open: root.sheet == SheetKind.edit-share;
     in property <bool> share-edit-can-save: false;
 
     in property <string> detail-title: "";
@@ -238,6 +241,12 @@ export component AppWindow inherits Window {
     callback install-update();
     callback open-install-settings();
     callback save-settings();
+    callback choose-appearance(bool);
+
+    public function apply-appearance(dark: bool) {
+        Theme.dark = dark;
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
     callback toggle-archived();
     callback open-calendar(int);
     callback calendar-prev-month();
@@ -337,7 +346,8 @@ export component AppWindow inherits Window {
     function open-calendar-sheet(target: int) {
         if root.sheet == SheetKind.pay
             || root.sheet == SheetKind.return-change
-            || root.sheet == SheetKind.payment-detail {
+            || root.sheet == SheetKind.payment-detail
+            || root.share-editor-open {
             root.calendar-return-to = root.sheet;
             root.calendar-return-index = root.sheet-index;
         } else {
@@ -499,6 +509,7 @@ export component AppWindow inherits Window {
                     update-can-retry: root.update-can-retry;
                     types: root.types;
                     type-name <=> root.type-name;
+                    choose-appearance(dark) => { root.choose-appearance(dark); }
                     pick-currency => { root.open-sheet(SheetKind.currency, -1); }
                     toggle-centavos => {
                         root.allow-centavos = !root.allow-centavos;
@@ -554,7 +565,6 @@ export component AppWindow inherits Window {
                     detail-change: root.detail-change;
                     detail-progress: root.detail-progress;
                     shares: root.shares;
-                    payments: root.payments;
                     share-filter <=> root.share-filter;
                     share-filter-mode <=> root.share-filter-mode;
                     share-type-filter <=> root.share-type-filter;
@@ -579,15 +589,6 @@ export component AppWindow inherits Window {
                         root.open-sheet(SheetKind.pay, i);
                         root.payment-amount-edited(i, root.payment-amount);
                     }
-                    undo-payment(i) => {
-                        root.begin-action();
-                        root.undo-payment(i);
-                    }
-                    return-change(i) => {
-                        root.begin-action();
-                        root.return-change(i);
-                        if !root.message-error { root.open-sheet(SheetKind.return-change, -1); }
-                    }
                     return-share-change(i) => {
                         root.begin-action();
                         root.return-share-change(i);
@@ -597,11 +598,6 @@ export component AppWindow inherits Window {
                         root.begin-action();
                         root.manage-shares();
                         if !root.message-error { root.open-sheet(SheetKind.manage-shares, -1); }
-                    }
-                    open-payment(i) => {
-                        root.begin-action();
-                        root.open-payment(i);
-                        if !root.message-error { root.open-sheet(SheetKind.payment-detail, -1); }
                     }
                     archive-bill => { root.archive-bill(); }
                     delete-bill => { root.open-sheet(SheetKind.delete-bill, -1); }
@@ -707,7 +703,7 @@ export component AppWindow inherits Window {
         if root.sheet == SheetKind.pay && root.sheet-index >= 0 && root.sheet-index < root.shares.length : pay-sheet := Sheet {
             property <ShareRow> share: root.shares[root.sheet-index];
             title: "Record payment";
-            subtitle: pay-sheet.share.name + " · " + (pay-sheet.share.has-balance ? pay-sheet.share.balance + " left to pay" : "fully paid");
+            subtitle: pay-sheet.share.name + " · " + (pay-sheet.share.has-balance ? "Remaining balance: " + pay-sheet.share.balance-exact : "fully paid");
             error: root.sheet-error;
             clear-error => { root.clear-error(); }
             bottom-inset: root.bottom-inset;
@@ -731,7 +727,7 @@ export component AppWindow inherits Window {
             if pay-sheet.share.has-balance : HorizontalLayout {
                 alignment: start;
                 AppButton {
-                    text: "Use full balance (" + pay-sheet.share.balance + ")";
+                    text: "Use remaining balance (" + pay-sheet.share.balance-exact + ")";
                     kind: ButtonKind.secondary;
                     compact: true;
                     clicked => {
@@ -744,7 +740,7 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 spacing: 6px;
                 Text {
-                    text: "Payment type";
+                    text: "Payment method";
                     font-size: Theme.text-sub;
                     font-weight: Theme.weight-semibold;
                     color: Theme.text-muted;
@@ -752,7 +748,7 @@ export component AppWindow inherits Window {
                 Segmented {
                     options: ["Cash", "Online Payment"];
                     selected: root.payment-type-index;
-                    label: "Payment type";
+                    label: "Payment method";
                     select(i) => { root.payment-type-index = i; }
                 }
             }
@@ -774,53 +770,104 @@ export component AppWindow inherits Window {
             }
         }
 
-        if root.sheet == SheetKind.edit-share : Sheet {
-            title: "Edit share";
-            subtitle: root.share-edit-name + " · Total " + root.detail-total;
+        // Both entry points use the same receipt and payment actions.
+        if root.share-editor-open || root.sheet == SheetKind.payment-detail : Sheet {
+            title: root.share-editor-open ? "Edit share" : "Payment";
+            subtitle: root.share-editor-open
+                ? root.share-edit-name + " · Base bill amount: " + root.detail-total
+                : root.pd-subtitle;
             error: root.sheet-error;
             clear-error => { root.clear-error(); }
             bottom-inset: root.bottom-inset;
             dismiss => { root.close-sheet(); }
 
-            if root.share-edit-archived : Banner {
-                text: "This bill is archived. Changes apply immediately and appear on the bill; they are kept if you restore it.";
-                warning: true;
-                dismissible: false;
-            }
+            ScrollView {
+                preferred-height: sheet-body.preferred-height;
+                min-height: 0px;
+                content-width: self.visible-width;
+                horizontal-scrollbar-policy: always-off;
 
-            if root.share-edit-error != "" : Banner {
-                text: root.share-edit-error;
-                error: true;
-                dismissible: false;
-            }
+                sheet-body := VerticalLayout {
+                    alignment: start;
+                    spacing: Theme.space-4;
 
-            TextField {
-                label: "Share amount";
-                placeholder: "0.00";
-                input-type: InputType.number;
-                enabled: !root.share-edit-locked;
-                hint: root.share-edit-locked
-                    ? "Share amounts are locked because payments have been recorded. Additional charges can still be changed."
-                    : "";
-                text <=> root.share-edit-amount;
-                edited(value) => { root.preview-share-split(value, root.share-edit-charge); }
-            }
+                    if root.share-editor-open && root.share-edit-archived : Banner {
+                        text: "This bill is archived. Changes apply immediately and appear on the bill; they are kept if you restore it.";
+                        warning: true;
+                        dismissible: false;
+                    }
 
-            TextField {
-                label: "Additional charge";
-                placeholder: "0.00";
-                input-type: InputType.number;
-                hint: "Optional, added on top of this share. It is not part of the bill total.";
-                text <=> root.share-edit-charge;
-                edited(value) => { root.preview-share-split(root.share-edit-amount, value); }
-            }
+                    if root.share-editor-open && root.share-has-receipt : SectionHeader {
+                        title: "Payment";
+                        caption: root.pd-subtitle;
+                    }
+                    if !root.share-editor-open || root.share-has-receipt : PaymentReceipt {
+                        tenant: root.pd-tenant;
+                        bill-ref: root.pd-bill-ref;
+                        total: root.pd-total;
+                        received: root.pd-received;
+                        payment-type: root.pd-payment-type;
+                        balance-used: root.pd-balance-used;
+                        has-balance-used: root.pd-has-balance-used;
+                        change-returned: root.pd-change-returned;
+                        net: root.pd-net;
+                        payment-status: root.pd-payment-status;
+                        change-status: root.pd-change-status;
+                        recorded: root.pd-recorded;
+                        returned-on: root.pd-returned-on;
+                        undone: root.pd-undone;
+                        undone-reason: root.pd-undone-reason;
+                        undone-on: root.pd-undone-on;
+                        has-returned: root.pd-has-returned;
+                        read-only: root.share-editor-open && root.share-edit-archived;
+                        can-return: root.pd-can-return;
+                        can-undo: root.pd-can-undo;
+                        correct-date => {
+                            root.begin-action();
+                            root.payment-detail-correct-date();
+                            if !root.message-error { root.open-calendar-sheet(5); }
+                        }
+                        return-change => {
+                            root.begin-action();
+                            root.payment-detail-return();
+                            if !root.message-error { root.open-sheet(SheetKind.return-change, -1); }
+                        }
+                        undo => {
+                            root.begin-action();
+                            root.undo-detail-payment();
+                        }
+                    }
 
-            VerticalLayout {
-                spacing: Theme.space-2;
-                SectionHeader { title: "Split preview"; }
-                ScrollView {
-                    height: min(root.share-preview.length * 44px + 2px, 184px);
-                    VerticalLayout {
+                    if root.share-editor-open && root.share-edit-error != "" : Banner {
+                        text: root.share-edit-error;
+                        error: true;
+                        dismissible: false;
+                    }
+
+                    if root.share-editor-open : TextField {
+                        label: "Share amount";
+                        placeholder: "0.00";
+                        input-type: InputType.number;
+                        enabled: !root.share-edit-locked;
+                        hint: root.share-edit-locked
+                            ? "Share amounts are locked because payments have been recorded. Additional charges can still be changed."
+                            : "";
+                        text <=> root.share-edit-amount;
+                        edited(value) => { root.preview-share-split(value, root.share-edit-charge); }
+                    }
+
+                    if root.share-editor-open : TextField {
+                        label: "Additional charge";
+                        placeholder: "0.00";
+                        input-type: InputType.number;
+                        hint: "Optional, added on top of this share. It is not part of the bill total.";
+                        text <=> root.share-edit-charge;
+                        edited(value) => { root.preview-share-split(root.share-edit-amount, value); }
+                    }
+
+                    if root.share-editor-open : VerticalLayout {
+                        spacing: Theme.space-2;
+                        SectionHeader { title: "Split preview"; }
                         ListCard {
                             for row[i] in root.share-preview : Rectangle {
                                 height: 44px;
@@ -859,36 +906,32 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
+                        Text {
+                            text: root.share-edit-footer;
+                            font-size: Theme.text-caption;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
                     }
-                }
-                Text {
-                    text: root.share-edit-footer;
-                    font-size: Theme.text-caption;
-                    color: Theme.text-muted;
-                    wrap: word-wrap;
-                }
-            }
 
-            // Payments recorded on this share, newest first. Undo lives here now
-            // that a share row no longer carries an action of its own.
-            VerticalLayout {
-                spacing: Theme.space-2;
-                SectionHeader {
-                    title: "Payments on this share";
-                    caption: root.share-payments-caption;
-                }
-                if root.share-payments.length == 0 : Text {
-                    text: "No payments recorded yet.";
-                    font-size: Theme.text-sub;
-                    color: Theme.text-muted;
-                    wrap: word-wrap;
-                }
-                if root.share-payments.length > 0 : ScrollView {
-                    // A row is two text lines plus the 40px Undo button, so the
-                    // bounded list is a whole number of rows tall: two rows, then
-                    // it scrolls. Keeps the sheet shorter than the old 52px rows.
-                    height: min(root.share-payments.length * 84px + 2px, 170px);
-                    VerticalLayout {
+                    if root.share-editor-open : AppButton {
+                        text: "Save share";
+                        icon: Icons.check;
+                        enabled: root.share-edit-can-save;
+                        clicked => {
+                            root.begin-action();
+                            root.save-share();
+                            if !root.message-error { root.close-sheet(); }
+                        }
+                    }
+
+                    // Rust omits the displayed receipt from this history and its Undo index map.
+                    if root.share-editor-open && root.share-payments.length > 0 : VerticalLayout {
+                        spacing: Theme.space-2;
+                        SectionHeader {
+                            title: root.share-has-receipt ? "Other payments on this share" : "Payments on this share";
+                            caption: root.share-payments-caption;
+                        }
                         ListCard {
                             accessible-role: list;
                             accessible-label: "Payments on this share";
@@ -897,7 +940,7 @@ export component AppWindow inherits Window {
                                 height: 84px;
                                 background: transparent;
                                 accessible-role: list-item;
-                                accessible-label: row.title + ", " + row.subtitle + ", " + row.amount
+                                accessible-label: row.title + ", payment method " + row.subtitle + ", amount received " + row.amount
                                     + (row.undone ? ", undone" : ", active")
                                     + (row.undoable ? ", undo available" : "");
 
@@ -951,9 +994,9 @@ export component AppWindow inherits Window {
                                             color: Theme.text-muted;
                                             overflow: elide;
                                         }
-                                        if row.undoable : AppButton {
+                                        if row.undoable && !root.share-edit-archived : AppButton {
                                             text: "Undo";
-                                            describe: "Undo " + row.amount + " payment from " + row.title;
+                                            describe: "Undo payment of " + row.amount + " on " + row.title;
                                             icon: Icons.undo;
                                             kind: ButtonKind.danger-soft;
                                             compact: true;
@@ -971,23 +1014,13 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                }
-            }
 
-            AppButton {
-                text: "Save share";
-                icon: Icons.check;
-                enabled: root.share-edit-can-save;
-                clicked => {
-                    root.begin-action();
-                    root.save-share();
-                    if !root.message-error { root.close-sheet(); }
+                    AppButton {
+                        text: root.share-editor-open ? "Cancel" : "Close";
+                        kind: ButtonKind.secondary;
+                        clicked => { root.close-sheet(); }
+                    }
                 }
-            }
-            AppButton {
-                text: "Cancel";
-                kind: ButtonKind.secondary;
-                clicked => { root.close-sheet(); }
             }
         }
 
@@ -1021,8 +1054,8 @@ export component AppWindow inherits Window {
             dismiss => { root.close-sheet(); }
 
             ScrollView {
-                height: min(root.bill-type-names.length * 54px, root.height * 0.55);
-                VerticalLayout {
+                height: min(bill-type-options.preferred-height, root.height * 0.55);
+                bill-type-options := VerticalLayout {
                     spacing: 2px;
                     for name[i] in root.bill-type-names : SheetOption {
                         text: name;
@@ -1039,7 +1072,7 @@ export component AppWindow inherits Window {
         if root.sheet == SheetKind.boarder-actions && root.sheet-index >= 0 && root.sheet-index < root.boarders.length : actions-sheet := Sheet {
             property <BoarderRow> boarder: root.boarders[root.sheet-index];
             title: actions-sheet.boarder.name;
-            subtitle: actions-sheet.boarder.archived ? "Archived" : (actions-sheet.boarder.has-due ? actions-sheet.boarder.amount + " outstanding" : "Paid up");
+            subtitle: actions-sheet.boarder.archived ? "Archived" : (actions-sheet.boarder.has-due ? "Remaining balance: " + actions-sheet.boarder.amount : "Paid up");
             bottom-inset: root.bottom-inset;
             dismiss => { root.close-sheet(); }
 
@@ -1235,123 +1268,131 @@ export component AppWindow inherits Window {
             bottom-inset: root.bottom-inset;
             dismiss => { root.close-sheet(); }
 
-            if root.detail-archived : Banner {
-                text: "This bill is archived. Changes apply immediately and are kept if you restore it.";
-                warning: true;
-                dismissible: false;
-            }
+            ScrollView {
+                // The sheet caps the panel height. Its header stays fixed and the body can shrink.
+                preferred-height: manage-body.preferred-height;
+                min-height: 0px;
+                content-width: self.visible-width;
+                horizontal-scrollbar-policy: always-off;
 
-            if root.manage-pending >= 0 && root.manage-pending < root.manage-rows.length : confirm-col := VerticalLayout {
-                property <ManageRow> target: root.manage-rows[root.manage-pending];
-                spacing: Theme.space-3;
+                manage-body := VerticalLayout {
+                    alignment: start;
+                    spacing: Theme.space-3;
 
-                Text {
-                    text: "Exclude " + confirm-col.target.name + " from this bill?";
-                    font-size: Theme.text-headline;
-                    font-weight: Theme.weight-semibold;
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: "Their " + confirm-col.target.amount + " share is split equally among the remaining "
-                        + (root.manage-rows.length - 1) + " boarders. The bill total stays " + root.detail-total + ".";
-                    font-size: Theme.text-sub;
-                    color: Theme.text-muted;
-                    wrap: word-wrap;
-                }
-                AppButton {
-                    text: "Exclude from this bill";
-                    icon: Icons.ban;
-                    kind: ButtonKind.danger;
-                    clicked => {
-                        root.begin-action();
-                        root.manage-exclude(root.manage-pending);
-                        if !root.message-error { root.close-sheet(); }
+                    if root.detail-archived : Banner {
+                        text: "This bill is archived. Changes apply immediately and are kept if you restore it.";
+                        warning: true;
+                        dismissible: false;
                     }
-                }
-                AppButton {
-                    text: "Keep on bill";
-                    kind: ButtonKind.secondary;
-                    clicked => { root.manage-pending = -1; }
-                }
-            }
 
-            if root.manage-pending < 0 : VerticalLayout {
-                spacing: Theme.space-3;
+                    if root.manage-pending >= 0 && root.manage-pending < root.manage-rows.length : confirm-col := VerticalLayout {
+                        property <ManageRow> target: root.manage-rows[root.manage-pending];
+                        spacing: Theme.space-3;
 
-                ListCard {
-                    for row[i] in root.manage-rows : Rectangle {
-                        height: 64px;
-
-                        if i > 0 : Rectangle {
-                            x: Theme.space-3;
-                            width: parent.width - Theme.space-3;
-                            height: 1px;
-                            background: Theme.divider;
+                        Text {
+                            text: "Exclude " + confirm-col.target.name + " from this bill?";
+                            font-size: Theme.text-headline;
+                            font-weight: Theme.weight-semibold;
+                            color: Theme.text;
+                            wrap: word-wrap;
                         }
-
-                        HorizontalLayout {
-                            padding-left: Theme.space-4;
-                            padding-right: Theme.space-3;
-                            spacing: Theme.space-2;
-
-                            Text {
-                                text: row.name;
-                                horizontal-stretch: 1;
-                                vertical-alignment: center;
-                                font-size: Theme.text-body;
-                                font-weight: Theme.weight-semibold;
-                                color: Theme.text;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: row.amount;
-                                vertical-alignment: center;
-                                font-size: Theme.text-sub;
-                                font-weight: Theme.weight-semibold;
-                                color: Theme.text-muted;
-                            }
-                            AppButton {
-                                text: "Edit";
-                                kind: ButtonKind.ghost;
-                                compact: true;
-                                clicked => {
-                                    root.begin-action();
-                                    root.manage-edit(i);
-                                    if !root.message-error { root.open-sheet(SheetKind.edit-share, root.share-edit-target); }
-                                }
-                            }
-                            AppButton {
-                                text: "Exclude";
-                                kind: ButtonKind.danger-soft;
-                                compact: true;
-                                clicked => { root.manage-pending = i; }
-                            }
+                        Text {
+                            text: "Their " + confirm-col.target.amount + " share is split equally among the remaining "
+                                + (root.manage-rows.length - 1) + " boarders. The bill total stays " + root.detail-total + ".";
+                            font-size: Theme.text-sub;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
                         }
-                    }
-                }
-
-                if root.manage-candidates.length > 0 : VerticalLayout {
-                    spacing: Theme.space-2;
-                    SectionHeader { title: "Add boarder"; }
-                    ListCard {
-                        for name[j] in root.manage-candidates : SheetOption {
-                            text: name;
-                            icon: Icons.plus;
+                        AppButton {
+                            text: "Exclude from this bill";
+                            icon: Icons.ban;
+                            kind: ButtonKind.danger;
                             clicked => {
                                 root.begin-action();
-                                root.manage-add(j);
+                                root.manage-exclude(root.manage-pending);
                                 if !root.message-error { root.close-sheet(); }
                             }
                         }
+                        AppButton {
+                            text: "Keep on bill";
+                            kind: ButtonKind.secondary;
+                            clicked => { root.manage-pending = -1; }
+                        }
                     }
-                }
 
-                Text {
-                    text: "Excluding a boarder keeps the bill total and splits it equally among the remaining boarders. It only affects this bill.";
-                    font-size: Theme.text-caption;
-                    color: Theme.text-muted;
-                    wrap: word-wrap;
+                    if root.manage-pending < 0 : ListCard {
+                        for row[i] in root.manage-rows : ListRow {
+                            show-divider: i > 0;
+                            tappable: false;
+                            label: row.name + ", " + row.amount;
+
+                            VerticalLayout {
+                                padding-left: Theme.space-4;
+                                padding-right: Theme.space-4;
+                                padding-top: Theme.space-3;
+                                padding-bottom: Theme.space-2;
+                                spacing: Theme.space-1;
+
+                                Text {
+                                    text: row.name;
+                                    min-width: 0px;
+                                    font-size: Theme.text-body;
+                                    font-weight: Theme.weight-semibold;
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: row.amount;
+                                    font-size: Theme.text-sub;
+                                    font-weight: Theme.weight-semibold;
+                                    color: Theme.text-muted;
+                                }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    spacing: Theme.space-2;
+                                    AppButton {
+                                        text: "Edit";
+                                        describe: "Edit share for " + row.name;
+                                        kind: ButtonKind.ghost;
+                                        clicked => {
+                                            root.begin-action();
+                                            root.manage-edit(i);
+                                            if !root.message-error { root.open-sheet(SheetKind.edit-share, root.share-edit-target); }
+                                        }
+                                    }
+                                    AppButton {
+                                        text: "Exclude";
+                                        describe: "Exclude " + row.name + " from this bill";
+                                        kind: ButtonKind.danger-soft;
+                                        clicked => { root.manage-pending = i; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.manage-pending < 0 && root.manage-candidates.length > 0 : VerticalLayout {
+                        spacing: Theme.space-2;
+                        SectionHeader { title: "Add boarder"; }
+                        ListCard {
+                            for name[j] in root.manage-candidates : SheetOption {
+                                text: name;
+                                icon: Icons.plus;
+                                clicked => {
+                                    root.begin-action();
+                                    root.manage-add(j);
+                                    if !root.message-error { root.close-sheet(); }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.manage-pending < 0 : Text {
+                        text: "Excluding a boarder keeps the bill total and splits it equally among the remaining boarders. It only affects this bill.";
+                        font-size: Theme.text-caption;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
                 }
             }
         }
@@ -1367,7 +1408,7 @@ export component AppWindow inherits Window {
 
             ListCard {
                 DetailRow {
-                    label: "Amount to return";
+                    label: "Change to return";
                     value: root.return-change-amount;
                 }
                 DetailRow {
@@ -1403,114 +1444,6 @@ export component AppWindow inherits Window {
             }
         }
 
-        // ---- Payment detail (read only) ----
-        if root.sheet == SheetKind.payment-detail : Sheet {
-            title: "Payment";
-            subtitle: root.pd-subtitle;
-            bottom-inset: root.bottom-inset;
-            dismiss => { root.close-sheet(); }
-
-            if root.pd-undone : Banner {
-                text: root.pd-undone-reason == "" ? "Undone" : "Undone — " + root.pd-undone-reason;
-                warning: true;
-                dismissible: false;
-            }
-
-            ListCard {
-                DetailRow { label: "Tenant"; value: root.pd-tenant; }
-                DetailRow { label: "Bill Reference"; value: root.pd-bill-ref; }
-                DetailRow { label: "Total Bill"; value: root.pd-total; }
-                DetailRow { label: "Amount Paid"; value: root.pd-received; }
-                DetailRow { label: "Payment Type"; value: root.pd-payment-type; }
-                if root.pd-has-balance-used : DetailRow {
-                    label: "Available Balance Used";
-                    value: root.pd-balance-used;
-                }
-                DetailRow { label: "Change Returned"; value: root.pd-change-returned; }
-                DetailRow { label: "Net Payment"; value: root.pd-net; }
-                HorizontalLayout {
-                    height: 44px;
-                    padding-left: Theme.space-2;
-                    padding-right: Theme.space-2;
-                    spacing: Theme.space-2;
-                    Text {
-                        text: "Payment Status";
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                        font-size: Theme.text-sub;
-                        color: Theme.text-muted;
-                    }
-                    StatusPill {
-                        text: root.pd-payment-status;
-                        tone: Theme.status-tone(root.pd-payment-status);
-                    }
-                }
-                HorizontalLayout {
-                    height: 44px;
-                    padding-left: Theme.space-2;
-                    padding-right: Theme.space-2;
-                    spacing: Theme.space-2;
-                    Text {
-                        text: "Change Status";
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                        font-size: Theme.text-sub;
-                        color: Theme.text-muted;
-                    }
-                    if root.pd-change-status != "" : StatusPill {
-                        text: root.pd-change-status;
-                        tone: root.pd-change-status == "Change to Return" ? Tone.warning : Tone.success;
-                    }
-                    if root.pd-change-status == "" : Text {
-                        text: "—";
-                        vertical-alignment: center;
-                        font-size: Theme.text-body;
-                        font-weight: Theme.weight-semibold;
-                        color: Theme.text-muted;
-                    }
-                }
-                DetailRow { label: "Payment Date"; value: root.pd-recorded; }
-                if root.pd-undone && root.pd-undone-on != "" : DetailRow { label: "Undone on"; value: root.pd-undone-on; }
-                if root.pd-has-returned : DetailRow {
-                    label: "Returned on";
-                    value: root.pd-returned-on;
-                    tappable: true;
-                    clicked => {
-                        root.begin-action();
-                        root.payment-detail-correct-date();
-                        if !root.message-error { root.open-calendar-sheet(5); }
-                    }
-                }
-            }
-
-            if root.pd-can-return : AppButton {
-                text: "Return change";
-                icon: Icons.undo;
-                clicked => {
-                    root.begin-action();
-                    root.payment-detail-return();
-                    if !root.message-error {
-                        root.close-sheet();
-                        root.open-sheet(SheetKind.return-change, -1);
-                    }
-                }
-            }
-            if root.pd-can-undo : AppButton {
-                text: "Undo payment";
-                describe: "Undo payment for " + root.pd-tenant + ", " + root.pd-received + ", " + root.pd-recorded;
-                icon: Icons.undo;
-                kind: ButtonKind.danger-soft;
-                clicked => {
-                    root.begin-action();
-                    root.undo-detail-payment();
-                }
-            }
-            AppButton {
-                text: "Close";
-                kind: ButtonKind.secondary;
-                clicked => { root.close-sheet(); }
-            }
-        }
 
         if root.sheet == SheetKind.restore : Sheet {
             title: "Restore from backup?";

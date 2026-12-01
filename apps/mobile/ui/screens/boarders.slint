@@ -64,7 +64,7 @@ export component BoardersScreen {
             if root.boarders.length > 0 : ListCard {
                 for boarder[i] in root.boarders : ListRow {
                     show-divider: i > 0;
-                    label: boarder.name + (boarder.archived ? ", archived" : boarder.has-due ? ", " + boarder.amount + " outstanding" : ", paid up") + ". Opens ledger.";
+                    label: boarder.name + (boarder.archived ? ", archived" : boarder.has-due ? ", remaining balance " + boarder.amount : ", paid up") + ". Opens ledger.";
                     clicked => { root.open-ledger(i); }
 
                     HorizontalLayout {
@@ -85,6 +85,9 @@ export component BoardersScreen {
                             spacing: 2px;
                             Text {
                                 text: boarder.name;
+                                wrap: word-wrap;
+                                max-lines: 2;
+                                min-width: 0px;
                                 font-size: Theme.text-body;
                                 font-weight: Theme.weight-semibold;
                                 color: boarder.archived ? Theme.text-muted : Theme.text;
@@ -92,14 +95,14 @@ export component BoardersScreen {
                             }
                             Text {
                                 text: boarder.archived ? "Archived"
-                                    : boarder.has-due ? boarder.amount + " outstanding"
+                                    : boarder.has-due ? "Remaining balance: " + boarder.amount
                                     : "Paid up";
                                 font-size: Theme.text-sub;
                                 color: !boarder.archived && boarder.has-due ? Theme.danger : Theme.text-muted;
                                 overflow: elide;
                             }
                             if boarder.has-change && !boarder.archived : Text {
-                                text: boarder.change + " change to return";
+                                text: "Change to return: " + boarder.change;
                                 font-size: Theme.text-sub;
                                 color: Theme.warning;
                                 overflow: elide;

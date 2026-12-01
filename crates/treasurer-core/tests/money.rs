@@ -1,6 +1,6 @@
 use chrono::{Datelike, Duration, NaiveDate};
 use treasurer_core::money::{
-    add_months, calendar_weeks, format_date_only, format_money, format_period,
+    add_months, calendar_weeks, format_date_only, format_money, format_money_with_centavos, format_period,
     format_short_period, is_currency_code, iso_date_to_epoch_noon, local_datetime_ms,
     minor_to_input_value, parse_amount_input, parse_money_to_minor, parse_month_key, shift_period,
     split_local_datetime, MAX_AMOUNT_MINOR, MAX_YEAR, MIN_YEAR,
@@ -61,6 +61,23 @@ fn formats_currency_the_same_way_as_the_typescript_app() {
     assert_eq!(format_money(123456789, "AED"), "AED\u{00a0}1,234,567.89");
     assert_eq!(format_money(123456789, "SAR"), "SAR\u{00a0}1,234,567.89");
     assert_eq!(format_money(123456789, "XYZ"), "XYZ 1,234,567.89");
+}
+
+#[test]
+fn centavos_toggle_rounds_to_nearest_peso_and_restores_exact_amount() {
+    for (minor, off, on) in [
+        (6051, "₱61", "₱60.51"),
+        (6050, "₱61", "₱60.50"),
+        (6049, "₱60", "₱60.49"),
+        (6011, "₱60", "₱60.11"),
+        (6001, "₱60", "₱60.01"),
+        (6000, "₱60", "₱60.00"),
+        (0, "₱0", "₱0.00"),
+        (99999, "₱1,000", "₱999.99"),
+    ] {
+        assert_eq!(format_money_with_centavos(minor, "PHP", false), off);
+        assert_eq!(format_money_with_centavos(minor, "PHP", true), on);
+    }
 }
 
 #[test]

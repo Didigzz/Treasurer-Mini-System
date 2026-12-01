@@ -1,4 +1,4 @@
-import { Theme, Tone, Icon, Icons, Card, AppButton, ButtonKind, TextField, SelectField, Toggle, StatusPill, SectionHeader, Divider, EmptyState, ProgressBar } from "../components.slint";
+import { Theme, Tone, Icon, Icons, Card, AppButton, ButtonKind, TextField, SelectField, Toggle, StatusPill, SectionHeader, Divider, EmptyState, ProgressBar, Segmented } from "../components.slint";
 import { Page, Section, ListCard, ListRow } from "../layout.slint";
 import { TypeRow } from "../models.slint";
 
@@ -22,6 +22,7 @@ export component SettingsScreen {
     in property <[TypeRow]> types;
     in-out property <string> type-name;
 
+    callback choose-appearance(bool);
     callback pick-currency();
     callback toggle-centavos();
     callback add-bill-type(string);
@@ -37,6 +38,16 @@ export component SettingsScreen {
         width: 100%;
         height: 100%;
         bottom-inset: root.bottom-inset;
+
+        Section {
+            SectionHeader { title: "Appearance"; }
+            Segmented {
+                label: "Appearance";
+                options: ["Light", "Dark"];
+                selected: Theme.dark ? 1 : 0;
+                select(i) => { root.choose-appearance(i == 1); }
+            }
+        }
 
         // ---- Money ----
         Section {
@@ -74,7 +85,7 @@ export component SettingsScreen {
                                     color: Theme.text;
                                 }
                                 Text {
-                                    text: "Accept amounts like 1,250.50. Turn off to require whole amounts.";
+                                    text: "Turn off to enter whole amounts and round displayed amounts to the nearest whole unit. A fraction of .50 rounds up.";
                                     font-size: Theme.text-sub;
                                     color: Theme.text-muted;
                                     wrap: word-wrap;
@@ -141,6 +152,8 @@ export component SettingsScreen {
                             spacing: 2px;
                             Text {
                                 text: type.name;
+                                wrap: word-wrap;
+                                min-width: 0px;
                                 font-size: Theme.text-body;
                                 font-weight: Theme.weight-semibold;
                                 color: type.archived ? Theme.text-muted : Theme.text;

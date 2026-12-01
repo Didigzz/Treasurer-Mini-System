@@ -1,5 +1,5 @@
 import { Theme, Tone, Icon, Icons, Card, TapCard, AppButton, ButtonKind, IconButton, Segmented, StatusPill, ProgressBar, Avatar, SectionHeader, EmptyState } from "../components.slint";
-import { Page, Section, ListCard, ListRow, SummaryMetrics, Responsive } from "../layout.slint";
+import { Page, Section, ListCard, ListRow, AmountRow, AmountGroup, SummaryMetrics, Responsive } from "../layout.slint";
 import { BillRow, BalanceRow } from "../models.slint";
 
 export component DashboardScreen {
@@ -80,18 +80,19 @@ export component DashboardScreen {
                 VerticalLayout {
                     spacing: 2px;
                     Text {
-                        text: "Outstanding this month";
+                        text: "Remaining balance";
                         font-size: Theme.text-sub;
                         font-weight: Theme.weight-medium;
                         color: Theme.text-muted;
                     }
                     Text {
                         text: root.total-outstanding;
-                        font-size: Theme.text-display;
+                        font-size: Responsive.width < 400px ? Theme.text-title-lg : Theme.text-display;
                         font-weight: Theme.weight-bold;
                         letter-spacing: -0.6px;
                         color: Theme.text;
-                        overflow: elide;
+                        min-width: 0px;
+                        wrap: word-wrap;
                     }
                 }
                 ProgressBar {
@@ -127,7 +128,7 @@ export component DashboardScreen {
             }
 
             for bill[i] in root.bills : TapCard {
-                label: bill.title + ", " + bill.status + ", " + bill.paid + " of " + bill.amount + " collected";
+                label: bill.title + ", " + bill.status + ", payments applied " + bill.paid + ", total billed " + bill.amount;
                 clicked => { root.open-bill(i); }
 
                 VerticalLayout {
@@ -188,21 +189,11 @@ export component DashboardScreen {
                         tone: bill.progress >= 1 ? Tone.success : Tone.accent;
                     }
 
-                    HorizontalLayout {
-                        spacing: Theme.space-2;
-                        Text {
-                            text: bill.paid + " collected";
-                            font-size: Theme.text-sub;
-                            font-weight: Theme.weight-semibold;
-                            color: Theme.text;
-                        }
-                        Text {
-                            text: "of " + bill.amount;
-                            horizontal-stretch: 1;
-                            horizontal-alignment: right;
-                            font-size: Theme.text-sub;
-                            color: Theme.text-muted;
-                        }
+                    AmountGroup {
+                        items: [
+                            { label: "Payments applied", value: bill.paid, ink: Theme.text },
+                            { label: "Total billed", value: bill.amount, ink: Theme.text },
+                        ];
                     }
                 }
             }
@@ -240,7 +231,7 @@ export component DashboardScreen {
 
             Segmented {
                 label: "Filter boarders";
-                options: ["All", "Unpaid", "Paid", "Change"];
+                options: ["All", "Unpaid", "Paid", "Change to return"];
                 selected: root.filter;
                 select(i) => { root.set-filter(i); }
             }
@@ -260,27 +251,25 @@ export component DashboardScreen {
             if root.balances.length > 0 : ListCard {
                 for balance[i] in root.balances : ListRow {
                     show-divider: i > 0;
-                    label: balance.name + ", " + (balance.has-due ? balance.amount + " outstanding" : "paid up");
+                    label: balance.name + ", " + (balance.has-due ? "remaining balance " + balance.amount : "paid up")
+                        + (balance.has-change ? ", change to return " + balance.change : "");
                     clicked => { root.open-boarder(i); }
 
-                    HorizontalLayout {
+                    VerticalLayout {
                         padding-left: Theme.space-4;
-                        padding-right: Theme.space-3;
+                        padding-right: Theme.space-4;
                         padding-top: Theme.space-3;
                         padding-bottom: Theme.space-3;
-                        spacing: Theme.space-3;
+                        spacing: Theme.space-1;
 
-                        Avatar { initials: balance.initials; }
-
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: 2px;
+                        HorizontalLayout {
+                            spacing: Theme.space-3;
+                            Avatar { initials: balance.initials; }
                             Text {
                                 text: balance.name;
-                                // 88px floor: the name wraps to a second line
-                                // before it is squeezed to a couple of glyphs.
-                                min-width: 88px;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                vertical-alignment: center;
                                 font-size: Theme.text-body;
                                 font-weight: Theme.weight-semibold;
                                 color: Theme.text;
@@ -288,35 +277,28 @@ export component DashboardScreen {
                                 max-lines: 2;
                                 overflow: elide;
                             }
-                            Text {
-                                text: balance.has-change ? balance.change + " change to return" : balance.has-due ? "Outstanding" : "Paid up";
-                                font-size: Theme.text-sub;
-                                color: balance.has-change ? Theme.warning : Theme.text-muted;
-                                overflow: elide;
+                            if !balance.has-due : VerticalLayout {
+                                alignment: center;
+                                StatusPill {
+                                    text: "Paid";
+                                    tone: Tone.success;
+                                }
+                            }
+                            if !Responsive.compact : Icon {
+                                path: Icons.chevron-right;
+                                color: Theme.text-faint;
+                                size: 18px;
                             }
                         }
-
-                        VerticalLayout {
-                            alignment: center;
-                            if balance.has-due : Text {
-                                text: balance.amount;
-                                font-size: Theme.text-body;
-                                font-weight: Theme.weight-semibold;
-                                color: Theme.danger;
-                                horizontal-alignment: right;
-                            }
-                            if !balance.has-due : StatusPill {
-                                text: "Paid";
-                                tone: Tone.success;
-                            }
+                        if balance.has-due : AmountRow {
+                            label: "Remaining balance";
+                            value: balance.amount;
+                            value-color: Theme.danger;
                         }
-
-                        // The chevron is a nicety; the narrowest phones give
-                        // its space to the name instead.
-                        if !Responsive.compact : Icon {
-                            path: Icons.chevron-right;
-                            color: Theme.text-faint;
-                            size: 18px;
+                        if balance.has-change : AmountRow {
+                            label: "Change to return";
+                            value: balance.change;
+                            value-color: Theme.warning;
                         }
                     }
                 }

@@ -17,6 +17,8 @@ pub struct BackupSettings {
     pub currency_code: String,
     /// Optional so version 1 backups written before this setting still import.
     pub allow_centavos: Option<bool>,
+    #[serde(default)]
+    pub dark_mode: bool,
     pub last_backup_at: Option<String>,
 }
 
@@ -292,6 +294,7 @@ pub fn create_backup_payload(conn: &Connection) -> Result<BackupPayload> {
                 allow_centavos: Some(
                     settings_map.get("allow_centavos").map(|v| v != "false").unwrap_or(true),
                 ),
+                dark_mode: settings_map.get("dark_mode").map(String::as_str) == Some("true"),
                 last_backup_at,
             },
             bill_types,
@@ -591,6 +594,7 @@ pub fn restore_backup(conn: &Connection, payload: BackupPayload) -> Result<()> {
     let now = Utc::now().timestamp_millis();
     for (key, value) in [
         ("currency_code", data.settings.currency_code.clone()),
+        ("dark_mode", data.settings.dark_mode.to_string()),
         (
             "last_backup_at",
             data.settings.last_backup_at.clone().unwrap_or_default(),

@@ -27,8 +27,8 @@ impl App {
             .map(|row| BoarderRow {
                 name: row.boarder.name.clone().into(),
                 initials: initials(&row.boarder.name).into(),
-                amount: money::format_money(row.outstanding_minor, &self.currency).into(),
-                change: money::format_money(row.change_outstanding_minor, &self.currency).into(),
+                amount: self.format_money(row.outstanding_minor).into(),
+                change: self.format_money(row.change_outstanding_minor).into(),
                 archived: row.boarder.status == BoarderStatus::Archived,
                 has_due: row.outstanding_minor > 0,
                 has_change: row.change_outstanding_minor > 0,
@@ -58,14 +58,10 @@ impl App {
         let summary = &ledger.summary;
         ui.set_detail_title(ledger.boarder.name.clone().into());
         ui.set_detail_initials(initials(&ledger.boarder.name).into());
-        ui.set_detail_expected(money::format_money(summary.expected_minor, &self.currency).into());
-        ui.set_detail_collected(money::format_money(summary.applied_minor, &self.currency).into());
-        ui.set_detail_outstanding(
-            money::format_money(summary.outstanding_minor, &self.currency).into(),
-        );
-        ui.set_detail_change(
-            money::format_money(summary.change_outstanding_minor, &self.currency).into(),
-        );
+        ui.set_detail_expected(self.format_money(summary.expected_minor).into());
+        ui.set_detail_collected(self.format_money(summary.applied_minor).into());
+        ui.set_detail_outstanding(self.format_money(summary.outstanding_minor).into());
+        ui.set_detail_change(self.format_money(summary.change_outstanding_minor).into());
         ui.set_detail_progress(progress(summary.applied_minor, summary.expected_minor));
 
         let shares: Vec<ShareRow> = ledger
@@ -77,21 +73,15 @@ impl App {
                 let change_status = if outstanding > 0 {
                     if returned > 0 {
                         format!(
-                            "Change Returned {} · {} to return",
-                            money::format_money(returned, &self.currency),
-                            money::format_money(outstanding, &self.currency)
+                            "Change returned: {} · Change to return: {}",
+                            self.format_money(returned),
+                            self.format_money(outstanding)
                         )
                     } else {
-                        format!(
-                            "Change to Return {}",
-                            money::format_money(outstanding, &self.currency)
-                        )
+                        format!("Change to return: {}", self.format_money(outstanding))
                     }
                 } else if returned > 0 {
-                    format!(
-                        "Change Returned {}",
-                        money::format_money(returned, &self.currency)
-                    )
+                    format!("Change returned: {}", self.format_money(returned))
                 } else {
                     String::new()
                 };
@@ -103,19 +93,17 @@ impl App {
                         money::format_short_period(item.bill.period_year, item.bill.period_month)
                     )
                     .into(),
-                    due: money::format_money(item.share.share.total_due_minor(), &self.currency)
-                        .into(),
-                    paid: money::format_money(item.state.paid_minor, &self.currency).into(),
-                    balance: money::format_money(item.state.balance_minor, &self.currency).into(),
+                    due: self.format_money(item.share.share.total_due_minor()).into(),
+                    paid: self.format_money(item.state.paid_minor).into(),
+                    balance: self.format_money(item.state.balance_minor).into(),
+                    balance_exact: self.exact_money(item.state.balance_minor).into(),
                     balance_input: money::minor_to_input_value(item.state.balance_minor.max(0))
                         .into(),
-                    change: money::format_money(outstanding, &self.currency).into(),
+                    change: self.format_money(outstanding).into(),
                     change_status: change_status.clone().into(),
-                    charge: money::format_money(
-                        item.share.share.additional_charge_minor,
-                        &self.currency,
-                    )
-                    .into(),
+                    charge: self
+                        .format_money(item.share.share.additional_charge_minor)
+                        .into(),
                     status: item.state.status.label().into(),
                     has_balance: item.state.balance_minor > 0,
                     has_change: outstanding > 0,
@@ -126,7 +114,6 @@ impl App {
             .collect();
         ui.set_shares(ModelRc::new(VecModel::from(shares)));
 
-        let currency = self.currency.clone();
         let mut payment_ids = Vec::with_capacity(ledger.payments.len());
         let mut payment_share_ids = Vec::with_capacity(ledger.payments.len());
         let payments: Vec<PaymentRow> = ledger
@@ -138,15 +125,9 @@ impl App {
                 let change_status = if !record.is_active() || computed <= 0 {
                     String::new()
                 } else if record.change_returned_at.is_some() {
-                    format!(
-                        "Change Returned {}",
-                        money::format_money(computed, &currency)
-                    )
+                    format!("Change returned: {}", self.format_money(computed))
                 } else {
-                    format!(
-                        "Change to Return {}",
-                        money::format_money(computed, &currency)
-                    )
+                    format!("Change to return: {}", self.format_money(computed))
                 };
 
                 payment_ids.push(record.id.clone());
@@ -169,10 +150,10 @@ impl App {
                         }
                     )
                     .into(),
-                    amount: money::format_money(record.amount_minor, &currency).into(),
+                    amount: self.format_money(record.amount_minor).into(),
                     payment_type: record.payment_type.label().into(),
                     status: record.status_label().into(),
-                    change: money::format_money(computed, &currency).into(),
+                    change: self.format_money(computed).into(),
                     change_status: change_status.into(),
                     can_return: record.is_active()
                         && record.change_returned_at.is_none()

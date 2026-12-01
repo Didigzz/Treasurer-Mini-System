@@ -11,14 +11,14 @@ use treasurer_core::calculations::{
     collected_for_payment_type, latest_active_payment_type, matches_payment_type_filter,
     resplit_with_pinned, split_with_overrides, validate_additional_charge, SplitOutcome,
 };
-use treasurer_core::db::repository::now_ms;
+use treasurer_core::db::repository::{now_ms, SharePaymentContext};
 use treasurer_core::models::*;
 use treasurer_core::money;
 use treasurer_core::selection::{selected_count, selection_state, toggle_select_all, SelectionState};
 
 use super::calendar::{parse_hhmm, parse_iso_date, TARGET_CHANGE_RETURNED};
 use super::{progress, App};
-use crate::{AppWindow, ManageRow, PaymentRow, PickRow, SharePaymentRow, ShareRow, ShareSplitPreviewRow};
+use crate::{AppWindow, ManageRow, PickRow, SharePaymentRow, ShareRow, ShareSplitPreviewRow};
 
 pub(super) struct Pick {
     pub(super) boarder_id: String,
@@ -42,6 +42,20 @@ pub(super) struct ShareEntry {
     pub(super) status: ShareStatus,
     /// Type of the newest active payment, shared by the pill and the filter.
     pub(super) latest_payment_type: Option<PaymentType>,
+}
+
+/// The Pay sheet clears `use_full_balance` on any manual edit. Its untouched
+/// prefill can settle a fractional balance saved before centavos were disabled.
+fn payment_amount_minor(
+    value: &str,
+    balance: i64,
+    use_full_balance: bool,
+    allow_centavos: bool,
+) -> Option<i64> {
+    if use_full_balance {
+        return (balance > 0 && value == money::minor_to_input_value(balance)).then_some(balance);
+    }
+    money::parse_amount_input(value, allow_centavos)
 }
 
 impl App {
@@ -136,10 +150,7 @@ impl App {
             )
             .into(),
         );
-        let mut subtitle = format!(
-            "Total {}",
-            money::format_money(detail.bill.total_minor, &self.currency)
-        );
+        let mut subtitle = format!("Base bill amount: {}", self.format_money(detail.bill.total_minor));
         if let Some(due) = &detail.bill.due_date {
             subtitle.push_str(&format!(" · due {}", money::format_date_only(due)));
         }
@@ -150,22 +161,16 @@ impl App {
         let summary = &detail.summary;
         ui.set_detail_status(summary.status.label().into());
         ui.set_detail_archived(detail.bill.archived_at.is_some());
-        ui.set_detail_expected(money::format_money(summary.expected_minor, &self.currency).into());
-        ui.set_detail_collected(money::format_money(summary.applied_minor, &self.currency).into());
-        ui.set_detail_outstanding(
-            money::format_money(summary.outstanding_minor, &self.currency).into(),
-        );
-        ui.set_detail_change(
-            money::format_money(summary.change_outstanding_minor, &self.currency).into(),
-        );
+        ui.set_detail_expected(self.format_money(summary.expected_minor).into());
+        ui.set_detail_collected(self.format_money(summary.applied_minor).into());
+        ui.set_detail_outstanding(self.format_money(summary.outstanding_minor).into());
+        ui.set_detail_change(self.format_money(summary.change_outstanding_minor).into());
         ui.set_detail_progress(progress(summary.applied_minor, summary.expected_minor));
 
         self.detail_total_minor = detail.bill.total_minor;
         self.detail_locked = detail.is_locked;
         self.detail_archived = detail.bill.archived_at.is_some();
-        ui.set_detail_total(
-            money::format_money(detail.bill.total_minor, &self.currency).into(),
-        );
+        ui.set_detail_total(self.format_money(detail.bill.total_minor).into());
 
         self.detail_shares = detail
             .shares
@@ -195,74 +200,6 @@ impl App {
             .map(|share| collected_for_payment_type(&share.state.payments, PaymentType::Online))
             .sum();
         self.render_shares();
-
-        let mut payment_rows: Vec<(i64, PaymentRow, String, String)> = Vec::new();
-        for share in &detail.shares {
-            for payment in &share.state.payments {
-                let record = &payment.payment;
-                let computed = payment.computed_change_minor;
-                let mut subtitle = money::format_datetime(record.paid_at);
-                if let Some(note) = &record.note {
-                    subtitle.push_str(&format!(" · {note}"));
-                }
-                if !record.is_active() {
-                    match &record.void_reason {
-                        Some(reason) => subtitle.push_str(&format!(" · undone: {reason}")),
-                        None => subtitle.push_str(" · undone"),
-                    }
-                }
-                let change_status = if !record.is_active() || computed <= 0 {
-                    String::new()
-                } else if record.change_returned_at.is_some() {
-                    format!(
-                        "Change Returned {}",
-                        money::format_money(computed, &self.currency)
-                    )
-                } else {
-                    format!(
-                        "Change to Return {}",
-                        money::format_money(computed, &self.currency)
-                    )
-                };
-                let can_return = record.is_active()
-                    && record.change_returned_at.is_none()
-                    && computed > 0;
-                payment_rows.push((
-                    record.paid_at,
-                    PaymentRow {
-                        title: format!(
-                            "{} · {}",
-                            share.display_name(),
-                            money::format_date(record.paid_at)
-                        )
-                        .into(),
-                        subtitle: subtitle.into(),
-                        amount: money::format_money(record.amount_minor, &self.currency).into(),
-                        payment_type: record.payment_type.label().into(),
-                        status: record.status_label().into(),
-                        change: money::format_money(computed, &self.currency).into(),
-                        change_status: change_status.into(),
-                        can_return,
-                        has_change: computed > 0,
-                        voided: !record.is_active(),
-                    },
-                    record.id.clone(),
-                    record.bill_share_id.clone(),
-                ));
-            }
-        }
-        payment_rows.sort_by_key(|b| std::cmp::Reverse(b.0));
-        self.payment_ids = payment_rows.iter().map(|(_, _, id, _)| id.clone()).collect();
-        self.payment_share_ids = payment_rows
-            .iter()
-            .map(|(_, _, _, share_id)| share_id.clone())
-            .collect();
-        ui.set_payments(ModelRc::new(VecModel::from(
-            payment_rows
-                .into_iter()
-                .map(|(_, row, _, _)| row)
-                .collect::<Vec<_>>(),
-        )));
     }
 
     /// Opens a bill from the dashboard list, or from the boarder ledger when
@@ -414,7 +351,7 @@ impl App {
     /// Filters `detail_shares` by name, status, and payment type, then rebuilds
     /// the visible row model and the parallel ID list used by Pay and Edit.
     pub(super) fn render_shares(&mut self) {
-        let currency = self.currency.clone();
+
         let needle = self.share_filter.trim().to_lowercase();
         let mode = self.share_filter_mode;
         let type_mode = self.share_type_filter;
@@ -437,33 +374,28 @@ impl App {
                 let change_status = if entry.change > 0 {
                     if entry.change_returned > 0 {
                         format!(
-                            "Change Returned {} · {} to return",
-                            money::format_money(entry.change_returned, &currency),
-                            money::format_money(entry.change, &currency)
+                            "Change returned: {} · Change to return: {}",
+                            self.format_money(entry.change_returned),
+                            self.format_money(entry.change)
                         )
                     } else {
-                        format!(
-                            "Change to Return {}",
-                            money::format_money(entry.change, &currency)
-                        )
+                        format!("Change to return: {}", self.format_money(entry.change))
                     }
                 } else if entry.change_returned > 0 {
-                    format!(
-                        "Change Returned {}",
-                        money::format_money(entry.change_returned, &currency)
-                    )
+                    format!("Change returned: {}", self.format_money(entry.change_returned))
                 } else {
                     String::new()
                 };
                 ShareRow {
                     name: entry.name.clone().into(),
-                    due: money::format_money(entry.base_due, &currency).into(),
-                    paid: money::format_money(entry.paid, &currency).into(),
-                    balance: money::format_money(entry.balance, &currency).into(),
+                    due: self.format_money(entry.base_due).into(),
+                    paid: self.format_money(entry.paid).into(),
+                    balance: self.format_money(entry.balance).into(),
+                    balance_exact: self.exact_money(entry.balance).into(),
                     balance_input: money::minor_to_input_value(entry.balance.max(0)).into(),
-                    change: money::format_money(entry.change, &currency).into(),
+                    change: self.format_money(entry.change).into(),
                     change_status: change_status.clone().into(),
-                    charge: money::format_money(entry.charge, &currency).into(),
+                    charge: self.format_money(entry.charge).into(),
                     status: match (entry.status, entry.latest_payment_type) {
                         (ShareStatus::Paid, Some(payment_type)) => payment_type.status_label(),
                         _ => entry.status.label(),
@@ -484,13 +416,10 @@ impl App {
         // The method totals cover the whole bill, so they never depend on the
         // visible rows; only the type selection decides which one shows.
         let (caption, collected) = match type_mode {
-            1 => (
-                "Cash collected",
-                money::format_money(self.cash_collected_minor, &currency),
-            ),
+            1 => ("Cash payments applied", self.format_money(self.cash_collected_minor)),
             2 => (
-                "Online collected",
-                money::format_money(self.online_collected_minor, &currency),
+                "Online payments applied",
+                self.format_money(self.online_collected_minor),
             ),
             _ => ("", String::new()),
         };
@@ -626,9 +555,7 @@ impl App {
         let ui = self.ui();
         ui.set_share_edit_target(index as i32);
         ui.set_share_edit_name(name.into());
-        ui.set_detail_total(
-            money::format_money(self.detail_total_minor, &self.currency).into(),
-        );
+        ui.set_detail_total(self.format_money(self.detail_total_minor).into());
         ui.set_share_edit_amount(amount.clone().into());
         ui.set_share_edit_charge(charge_text.clone().into());
         ui.set_share_edit_locked(self.detail_locked);
@@ -680,7 +607,7 @@ impl App {
             charges_total += charge;
             rows.push(ShareSplitPreviewRow {
                 name: entry.name.clone().into(),
-                amount: money::format_money(base + charge, &self.currency).into(),
+                amount: self.format_money(base + charge).into(),
                 pinned: entry.boarder_id == boarder_id,
             });
         }
@@ -689,10 +616,10 @@ impl App {
         ui.set_share_preview(ModelRc::new(VecModel::from(rows)));
         ui.set_share_edit_footer(
             format!(
-                "Shares {} · Charges {} · Expected {}",
-                money::format_money(shares_total, &self.currency),
-                money::format_money(charges_total, &self.currency),
-                money::format_money(shares_total + charges_total, &self.currency)
+                "Shares {} · Charges {} · Total billed {}",
+                self.format_money(shares_total),
+                self.format_money(charges_total),
+                self.format_money(shares_total + charges_total)
             )
             .into(),
         );
@@ -762,10 +689,18 @@ impl App {
         let Some(share_id) = self.display_share_ids.get(index).cloned() else {
             return self.message("That share is no longer available. Go back and reopen the bill.");
         };
+        let Some(entry) = self.detail_shares.iter().find(|entry| entry.id == share_id) else {
+            return self.message("That share is no longer available. Go back and reopen the bill.");
+        };
+        let balance = entry.balance;
         let ui = self.ui();
-        let amount_text = ui.get_payment_amount();
-        let Some(amount_minor) = money::parse_amount_input(&amount_text, self.allow_centavos)
-        else {
+        let used_full_balance = ui.get_payment_used_full_balance();
+        let Some(amount_minor) = payment_amount_minor(
+            &ui.get_payment_amount(),
+            balance,
+            used_full_balance,
+            self.allow_centavos,
+        ) else {
             return self.message("Enter a valid payment amount.");
         };
         if amount_minor <= 0 {
@@ -774,13 +709,11 @@ impl App {
 
         // Same rule as the domain, applied here so the Pay sheet reports it
         // inline instead of a banner round trip.
-        if let Some(entry) = self.detail_shares.iter().find(|entry| entry.id == share_id) {
-            if amount_minor < entry.balance {
-                return self.message(format!(
-                    "Record the full remaining balance of {} or more. Partial payments aren't allowed.",
-                    money::format_money(entry.balance, &self.currency)
-                ));
-            }
+        if amount_minor < balance {
+            return self.message(format!(
+                "Use the remaining balance to pay exactly {}, or enter a larger payment.",
+                self.exact_money(balance)
+            ));
         }
 
         // The picker always supplies a date; an empty value would only mean
@@ -798,15 +731,6 @@ impl App {
         } else {
             PaymentType::Cash
         };
-        // The "Use full balance" button fills the amount with the outstanding
-        // balance. Only treat the flag as used when that amount is still intact.
-        let used_full_balance = ui.get_payment_used_full_balance()
-            && self
-                .detail_shares
-                .iter()
-                .find(|entry| entry.id == share_id)
-                .map(|entry| entry.balance > 0 && entry.balance == amount_minor)
-                .unwrap_or(false);
 
         match self.db.record_payment(&CreatePaymentInput {
             bill_share_id: share_id.clone(),
@@ -853,25 +777,17 @@ impl App {
                             )
                             .into(),
                         );
-                        ui.set_overpay_amount(
-                            money::format_money(amount_minor, &self.currency).into(),
-                        );
-                        ui.set_overpay_change(
-                            money::format_money(change, &self.currency).into(),
-                        );
+                        ui.set_overpay_amount(self.exact_money(amount_minor).into());
+                        ui.set_overpay_change(self.exact_money(change).into());
                         ui.set_overpay_due(
-                            money::format_money(
-                                context.share.share.total_due_minor(),
-                                &self.currency,
-                            )
-                            .into(),
+                            self.exact_money(context.share.share.total_due_minor()).into(),
                         );
                         ui.set_overpay_shown(true);
                     }
                 } else {
                     self.notify(format!(
                         "Payment of {} recorded.",
-                        money::format_money(amount_minor, &self.currency)
+                        self.exact_money(amount_minor)
                     ));
                 }
             }
@@ -888,17 +804,26 @@ impl App {
             .and_then(|id| self.detail_shares.iter().find(|entry| &entry.id == id))
             .map(|entry| entry.balance);
 
-        let (can_record, hint) = match (balance, money::parse_amount_input(value, self.allow_centavos))
-        {
-            (Some(balance), Some(amount)) if amount > 0 => {
+        let ui = self.ui();
+        let payment = balance.and_then(|balance| {
+            let amount = payment_amount_minor(
+                value,
+                balance,
+                ui.get_payment_used_full_balance(),
+                self.allow_centavos,
+            )?;
+            Some((balance, amount))
+        });
+        let (can_record, hint) = match payment {
+            Some((balance, amount)) if amount > 0 => {
                 if amount >= balance {
                     (true, String::new())
                 } else {
                     (
                         false,
                         format!(
-                            "Record at least {} — partial payments aren't allowed.",
-                            money::format_money(balance, &self.currency)
+                            "Use the remaining balance to pay exactly {}, or enter a larger payment.",
+                            self.exact_money(balance)
                         ),
                     )
                 }
@@ -906,7 +831,6 @@ impl App {
             _ => (false, String::new()),
         };
 
-        let ui = self.ui();
         ui.set_payment_can_record(can_record);
         ui.set_payment_min_hint(hint.into());
     }
@@ -920,11 +844,11 @@ impl App {
         if self.ui().get_screen() == 11 {
             self.refresh_ledger();
         }
-        self.refresh_open_payment_detail();
-        // The Edit share sheet lists that share's payments, so keep it in step
-        // with whatever the change did to them.
-        if self.edit_share_id.is_some() {
+        if self.ui().get_share_editor_open() {
+            self.ui().set_share_edit_locked(self.detail_locked);
             self.render_share_sheet_payments();
+        } else {
+            self.refresh_open_payment_detail();
         }
     }
 
@@ -932,9 +856,13 @@ impl App {
         self.ui().set_undo_error(text.into());
     }
 
-    /// Fills the Edit share sheet's payment list, newest first, so Undo can live
-    /// with the share it belongs to instead of on the share row.
+    /// A settled share shows its latest active receipt above the remaining history.
     fn render_share_sheet_payments(&mut self) {
+        let ui = self.ui();
+        ui.set_share_has_receipt(false);
+        self.detail_payment_id = None;
+        self.detail_payment_share_id = None;
+        self.detail_returned_at = None;
         let Some(share_id) = self.edit_share_id.clone() else {
             return;
         };
@@ -944,7 +872,6 @@ impl App {
             // rows rather than rows that point at another share's payments.
             Ok(None) | Err(_) => {
                 self.share_sheet_payment_ids.clear();
-                let ui = self.ui();
                 ui.set_share_payments(slint::ModelRc::default());
                 ui.set_share_payments_caption("".into());
                 return;
@@ -962,6 +889,14 @@ impl App {
                 .then(b.payment.id.cmp(&a.payment.id))
         });
 
+        if context.share.state.balance_minor == 0 {
+            if let Some(index) = payments.iter().position(|item| item.payment.is_active()) {
+                let receipt = payments.remove(index);
+                self.render_receipt(&context, receipt);
+                ui.set_share_has_receipt(true);
+            }
+        }
+
         self.share_sheet_payment_ids = payments
             .iter()
             .map(|item| item.payment.id.clone())
@@ -973,7 +908,7 @@ impl App {
             .map(|item| SharePaymentRow {
                 title: money::format_datetime(item.payment.paid_at).into(),
                 subtitle: item.payment.payment_type.label().into(),
-                amount: money::format_money(item.payment.amount_minor, &self.currency).into(),
+                amount: self.format_money(item.payment.amount_minor).into(),
                 undone: !item.payment.is_active(),
                 // Archived bills list their payments read-only; the rows come
                 // back to life (with Undo) once the bill is restored.
@@ -987,7 +922,6 @@ impl App {
             count => format!("{count} payments, newest first"),
         };
 
-        let ui = self.ui();
         ui.set_share_payments(ModelRc::new(VecModel::from(rows)));
         ui.set_share_payments_caption(caption.into());
     }
@@ -1078,8 +1012,8 @@ impl App {
         );
         ui.set_undo_payment_label(
             format!(
-                "{} · {}",
-                money::format_money(record.amount_minor, &self.currency),
+                "Amount received: {} · {}",
+                self.exact_money(record.amount_minor),
                 money::format_datetime(record.paid_at)
             )
             .into(),
@@ -1096,7 +1030,7 @@ impl App {
             if computed_change > 0 {
                 format!(
                     "This payment has {} of change to return. Undoing it clears that change obligation.",
-                    money::format_money(computed_change, &self.currency)
+                    self.exact_money(computed_change)
                 )
             } else {
                 String::new()
@@ -1210,10 +1144,11 @@ impl App {
         self.change_correction_payment_id = None;
 
         let ui = self.ui();
+        let amount = self.exact_money(change);
         ui.set_return_change_subtitle(
-            format!("{} · {} to return", context.share.display_name(), money::format_money(change, &self.currency)).into(),
+            format!("{} · Change to return: {amount}", context.share.display_name()).into(),
         );
-        ui.set_return_change_amount(money::format_money(change, &self.currency).into());
+        ui.set_return_change_amount(amount.into());
         ui.set_return_change_date_label(
             money::format_date_only(&money::to_iso_date(self.return_change_date)).into(),
         );
@@ -1291,10 +1226,18 @@ impl App {
             return self.message("That payment is no longer available.");
         };
 
+        self.render_receipt(&context, payment);
+    }
+
+    fn render_receipt(
+        &mut self,
+        context: &SharePaymentContext,
+        payment: &PaymentWithComputedChange,
+    ) {
         let record = &payment.payment;
         let computed = payment.computed_change_minor;
         let returned = record.change_returned_at;
-        let currency = self.currency.clone();
+
         let due = context.share.share.total_due_minor();
         let net = (record.amount_minor - computed).max(0);
         let tenant_name = context.share.display_name().to_string();
@@ -1305,26 +1248,23 @@ impl App {
         );
         let has_balance_used = record.used_full_balance && record.is_active();
 
-        self.detail_payment_id = Some(payment_id.to_string());
-        self.detail_payment_share_id = Some(share_id.to_string());
+        self.detail_payment_id = Some(record.id.clone());
+        self.detail_payment_share_id = Some(record.bill_share_id.clone());
         self.detail_returned_at = returned;
 
         let change_returned = if computed <= 0 {
             "—".to_string()
         } else if returned.is_some() {
-            money::format_money(computed, &currency)
+            self.format_money(computed)
         } else {
-            format!(
-                "Change to Return {}",
-                money::format_money(computed, &currency)
-            )
+            format!("Change to return: {}", self.format_money(computed))
         };
         let change_status = if computed <= 0 || !record.is_active() {
             String::new()
         } else if returned.is_some() {
-            "Change Returned".to_string()
+            "Change returned".to_string()
         } else {
-            "Change to Return".to_string()
+            "Change to return".to_string()
         };
 
         let ui = self.ui();
@@ -1337,15 +1277,15 @@ impl App {
             )
             .into(),
         );
-        ui.set_pd_total(money::format_money(due, &currency).into());
-        ui.set_pd_received(money::format_money(record.amount_minor, &currency).into());
+        ui.set_pd_total(self.format_money(due).into());
+        ui.set_pd_received(self.format_money(record.amount_minor).into());
         ui.set_pd_tenant(tenant_name.into());
         ui.set_pd_bill_ref(bill_reference.into());
         ui.set_pd_payment_type(record.payment_type.label().into());
-        ui.set_pd_balance_used(money::format_money(net, &currency).into());
+        ui.set_pd_balance_used(self.format_money(net).into());
         ui.set_pd_has_balance_used(has_balance_used);
         ui.set_pd_change_returned(change_returned.into());
-        ui.set_pd_net(money::format_money(net, &currency).into());
+        ui.set_pd_net(self.format_money(net).into());
         ui.set_pd_payment_status(record.status_label().into());
         ui.set_pd_change_status(change_status.into());
         ui.set_pd_recorded(money::format_datetime(record.paid_at).into());
@@ -1411,7 +1351,7 @@ impl App {
             .iter()
             .map(|entry| ManageRow {
                 name: entry.name.clone().into(),
-                amount: money::format_money(entry.base_due, &self.currency).into(),
+                amount: self.format_money(entry.base_due).into(),
             })
             .collect();
 
@@ -1440,9 +1380,9 @@ impl App {
         ui.set_manage_candidates(ModelRc::new(VecModel::from(candidate_names)));
         ui.set_manage_subtitle(
             format!(
-                "{} · Total {}",
+                "{} · Base bill amount: {}",
                 ui.get_detail_title(),
-                money::format_money(self.detail_total_minor, &self.currency)
+                self.format_money(self.detail_total_minor)
             )
             .into(),
         );
@@ -1564,6 +1504,76 @@ impl App {
             }
             Err(error) => self.message(format!("{error:#}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::payment_amount_minor;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn share_receipt_follows_selected_share_and_active_payment() {
+        use super::*;
+        use slint::{ComponentHandle, Model};
+        use slint::platform::{software_renderer::MinimalSoftwareWindow, Platform, WindowAdapter};
+        use treasurer_core::db::repository::Treasurer;
+
+        struct ReceiptTestPlatform;
+        impl Platform for ReceiptTestPlatform {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(Default::default()))
+            }
+        }
+        slint::platform::set_platform(Box::new(ReceiptTestPlatform)).unwrap();
+        let ui = AppWindow::new().unwrap();
+        let db = Treasurer::open_in_memory().unwrap();
+        let boarders = [db.create_boarder("Ana").unwrap(), db.create_boarder("Ben").unwrap()];
+        let bill = db.create_bill(&CreateBillInput {
+            bill_type_id: "type-water".into(), period_year: 2026, period_month: 12,
+            total_minor: 150_000, due_date: None, note: None,
+            shares: boarders.iter().map(|id| SplitResult {
+                boarder_id: id.clone(), amount_minor: 75_000,
+            }).collect(),
+        }).unwrap();
+        let mut app = App::new(ui.as_weak(), db);
+        app.detail_bill = Some(bill);
+        app.refresh_bill_detail();
+        app.open_edit_share(0);
+        assert!(!ui.get_share_has_receipt());
+        let payment = app.db.record_payment(&CreatePaymentInput {
+            bill_share_id: app.edit_share_id.clone().unwrap(), amount_minor: 75_000,
+            paid_at: 1_760_000_000_000, note: None, payment_type: PaymentType::Cash,
+            used_full_balance: true,
+        }).unwrap();
+        app.open_edit_share(0);
+        assert!(ui.get_share_has_receipt());
+        assert_eq!(app.detail_payment_id.as_ref(), Some(&payment));
+        assert_eq!(ui.get_pd_received(), app.format_money(75_000).as_str());
+        assert_eq!(ui.get_share_payments().row_count(), 0);
+        app.open_edit_share(1);
+        assert!(!ui.get_share_has_receipt());
+        assert!(app.detail_payment_id.is_none());
+        app.db.undo_payment(&payment).unwrap();
+        app.open_edit_share(0);
+        assert!(!ui.get_share_has_receipt());
+        assert!(ui.get_share_payments().row_data(0).unwrap().undone);
+    }
+
+    #[test]
+    fn full_balance_uses_exact_saved_centavos() {
+        assert_eq!(payment_amount_minor("10.51", 1051, true, false), Some(1051));
+        assert_eq!(payment_amount_minor("0.01", 1, true, false), Some(1));
+        // A stale selection cannot turn into an overpayment.
+        assert_eq!(payment_amount_minor("11.00", 1051, true, false), None);
+        assert_eq!(payment_amount_minor("0.00", 0, true, false), None);
+    }
+
+    #[test]
+    fn manual_payment_uses_the_current_centavos_setting() {
+        assert_eq!(payment_amount_minor("10.51", 1051, false, false), None);
+        assert_eq!(payment_amount_minor("11", 1051, false, false), Some(1100));
+        assert_eq!(payment_amount_minor("10.52", 1051, false, true), Some(1052));
     }
 }
 

@@ -38,6 +38,8 @@ export struct ShareRow {
     paid: string,
     // Base share + additional charge.
     balance: string,
+    // Exact amount quoted by the Pay sheet, even when summary values are rounded.
+    balance-exact: string,
     // Plain decimal ("1250.00") used to prefill the payment amount.
     balance-input: string,
     change: string,

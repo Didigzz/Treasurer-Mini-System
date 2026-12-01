@@ -178,7 +178,7 @@ pub fn minor_to_input_value(minor: i64) -> String {
     )
 }
 
-fn group_thousands(value: i64) -> String {
+fn group_thousands(value: u64) -> String {
     let digits = value.to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, ch) in digits.chars().enumerate() {
@@ -206,10 +206,18 @@ fn currency_prefix(code: &str) -> Option<String> {
 }
 
 pub fn format_money(minor: i64, currency_code: &str) -> String {
-    let amount = minor.abs();
-    let whole = amount / MINOR_UNITS_PER_UNIT;
-    let cents = amount % MINOR_UNITS_PER_UNIT;
-    let number = format!("{}.{:02}", group_thousands(whole), cents);
+    format_money_with_centavos(minor, currency_code, true)
+}
+
+/// Display the nearest whole unit with ties rounded up when centavos are hidden.
+pub fn format_money_with_centavos(minor: i64, currency_code: &str, allow_centavos: bool) -> String {
+    let amount = minor.unsigned_abs();
+    let unit = MINOR_UNITS_PER_UNIT as u64;
+    let number = if allow_centavos {
+        format!("{}.{:02}", group_thousands(amount / unit), amount % unit)
+    } else {
+        group_thousands((amount + unit / 2) / unit)
+    };
 
     match currency_prefix(currency_code) {
         Some(prefix) => format!("{prefix}{number}"),

@@ -408,6 +408,7 @@ pub struct SplitResult {
 pub struct AppSettings {
     pub currency_code: String,
     pub allow_centavos: bool,
+    pub dark_mode: bool,
     pub last_backup_at: Option<String>,
 }
 
@@ -416,6 +417,7 @@ impl Default for AppSettings {
         Self {
             currency_code: "PHP".to_string(),
             allow_centavos: true,
+            dark_mode: false,
             last_backup_at: None,
         }
     }

@@ -95,6 +95,13 @@ impl App {
         }
     }
 
+    fn choose_appearance(&self, dark: bool) {
+        match self.db.set_dark_mode(dark) {
+            Ok(()) => self.ui().invoke_apply_appearance(dark),
+            Err(error) => self.message(format!("{error:#}")),
+        }
+    }
+
     pub(super) fn save_settings(&mut self) {
         let ui = self.ui();
         let index = ui.get_currency_index().max(0) as usize;
@@ -136,6 +143,10 @@ pub(super) fn wire(app: &Rc<RefCell<App>>, ui: &AppWindow) {
     {
         let app = app.clone();
         ui.on_save_settings(move || app.borrow_mut().save_settings());
+    }
+    {
+        let app = app.clone();
+        ui.on_choose_appearance(move |dark| app.borrow().choose_appearance(dark));
     }
 }
 

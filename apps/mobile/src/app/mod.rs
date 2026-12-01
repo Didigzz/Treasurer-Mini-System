@@ -122,6 +122,15 @@ struct App {
 }
 
 impl App {
+    fn format_money(&self, minor: i64) -> String {
+        money::format_money_with_centavos(minor, &self.currency, self.allow_centavos)
+    }
+
+    // Transaction prompts quote the actual amount being recorded or returned.
+    fn exact_money(&self, minor: i64) -> String {
+        money::format_money(minor, &self.currency)
+    }
+
     fn new(ui: slint::Weak<AppWindow>, db: Treasurer) -> Self {
         let (year, month) = money::current_period();
         let today = Local::now().date_naive();
@@ -225,6 +234,7 @@ impl App {
         ui.set_shares(slint::ModelRc::default());
         ui.set_payments(slint::ModelRc::default());
         ui.set_share_preview(slint::ModelRc::default());
+        ui.set_share_has_receipt(false);
         ui.set_share_payments(slint::ModelRc::default());
         ui.set_share_payments_caption("".into());
         ui.set_share_filter("".into());
@@ -268,6 +278,7 @@ impl App {
             Ok(settings) => {
                 self.currency = settings.currency_code;
                 self.allow_centavos = settings.allow_centavos;
+                self.ui().invoke_apply_appearance(settings.dark_mode);
             }
             Err(error) => self.message(format!("{error:#}")),
         }

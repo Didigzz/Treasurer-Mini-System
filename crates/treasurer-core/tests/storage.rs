@@ -45,6 +45,7 @@ fn seeds_default_bill_types_and_settings() {
     let settings = db.app_settings().unwrap();
     assert_eq!(settings.currency_code, "PHP");
     assert!(settings.allow_centavos);
+    assert!(!settings.dark_mode);
     assert_eq!(settings.last_backup_at, None);
 }
 
@@ -492,6 +493,7 @@ fn backup_export_and_restore_round_trip_everything() {
     .unwrap();
     db.set_currency_code("USD").unwrap();
     db.set_allow_centavos(false).unwrap();
+    db.set_dark_mode(true).unwrap();
 
     let json = db.export_backup_json().unwrap();
     let payload = parse_backup_json(&json).unwrap();
@@ -507,6 +509,7 @@ fn backup_export_and_restore_round_trip_everything() {
     let settings = restored.app_settings().unwrap();
     assert_eq!(settings.currency_code, "USD");
     assert!(!settings.allow_centavos);
+    assert!(settings.dark_mode);
 
     let dashboard = restored.dashboard(2026, 11, false).unwrap();
     assert_eq!(dashboard.totals.expected_minor, 100_000);
@@ -517,6 +520,22 @@ fn backup_export_and_restore_round_trip_everything() {
     assert_eq!(detail.summary.cash_received_minor, 70_000);
     assert_eq!(detail.shares.len(), 2);
     assert_eq!(detail.bill.note.as_deref(), Some("November rent"));
+}
+
+#[test]
+fn restoring_a_v1_backup_without_appearance_resets_dark_mode_to_light() {
+    let db = Treasurer::open_in_memory().unwrap();
+    db.set_dark_mode(true).unwrap();
+    let mut legacy: serde_json::Value =
+        serde_json::from_str(&db.export_backup_json().unwrap()).unwrap();
+    assert_eq!(legacy["version"], 1);
+    assert_eq!(
+        legacy["data"]["settings"].as_object_mut().unwrap().remove("darkMode"),
+        Some(json!(true))
+    );
+
+    db.import_backup_json(&legacy.to_string()).unwrap();
+    assert!(!db.app_settings().unwrap().dark_mode);
 }
 
 #[test]

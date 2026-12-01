@@ -4,9 +4,7 @@
 // one deep-green accent reserved for primary actions and money that has been
 // collected, and semantic tones (success / warning / danger) that are always
 // paired with a text label so status never relies on colour alone.
-// Light and dark follow the system colour scheme.
-
-import { Palette } from "std-widgets.slint";
+// The saved appearance preference controls the palette. New installations use light.
 
 export enum Tone { neutral, accent, success, warning, danger }
 
@@ -19,7 +17,7 @@ export global Responsive {
 }
 
 export global Theme {
-    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    in-out property <bool> dark: false;
 
     // ---- Surfaces ----
     out property <color> bg: dark ? #121311 : #F5F4EF;

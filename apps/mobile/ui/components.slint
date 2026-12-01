@@ -69,7 +69,7 @@ export component AppButton inherits Rectangle {
     callback clicked();
 
     property <color> fg: kind == ButtonKind.primary ? Theme.on-accent
-        : kind == ButtonKind.danger ? #FFFFFF
+        : kind == ButtonKind.danger ? (Theme.dark ? #321012 : #FFFFFF)
         : kind == ButtonKind.danger-soft ? Theme.danger
         : kind == ButtonKind.ghost ? Theme.accent
         : Theme.text;
@@ -271,7 +271,7 @@ export component SelectField {
         if root.label != "" : FieldLabel { text: root.label; }
 
         Rectangle {
-            height: Theme.field-height;
+            min-height: max(Theme.field-height, selected-content.min-height);
             border-radius: Theme.radius-md;
             background: touch.pressed ? Theme.surface-pressed : Theme.surface-sunken;
             border-width: 1px;
@@ -281,13 +281,17 @@ export component SelectField {
             accessible-value: root.value;
             accessible-action-default => { root.clicked(); }
 
-            HorizontalLayout {
+            selected-content := HorizontalLayout {
                 padding-left: 14px;
                 padding-right: 10px;
+                padding-top: Theme.space-2;
+                padding-bottom: Theme.space-2;
                 spacing: 8px;
 
                 Text {
                     text: root.value != "" ? root.value : root.placeholder;
+                    min-width: 0px;
+                    wrap: word-wrap;
                     color: root.value != "" ? Theme.text : Theme.text-faint;
                     font-size: Theme.text-body;
                     vertical-alignment: center;
@@ -751,7 +755,7 @@ export component SheetOption inherits Rectangle {
 
     property <color> fg: tone == Tone.danger ? Theme.danger : Theme.text;
 
-    height: 52px;
+    min-height: max(52px, option-content.min-height);
     border-radius: Theme.radius-md;
     background: touch.pressed ? Theme.surface-pressed : (selected ? Theme.accent-soft : transparent);
     accessible-role: button;
@@ -761,9 +765,11 @@ export component SheetOption inherits Rectangle {
 
     animate background { duration: Theme.fast; }
 
-    HorizontalLayout {
+    option-content := HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
+        padding-top: Theme.space-2;
+        padding-bottom: Theme.space-2;
         spacing: 12px;
 
         if root.icon != "" : Icon {
@@ -778,7 +784,8 @@ export component SheetOption inherits Rectangle {
             font-size: Theme.text-body;
             font-weight: root.selected ? Theme.weight-semibold : Theme.weight-medium;
             color: root.selected ? Theme.on-accent-soft : root.fg;
-            overflow: elide;
+            min-width: 0px;
+            wrap: word-wrap;
         }
         if root.selected : Icon {
             path: Icons.check;
@@ -1284,7 +1291,7 @@ export component UndoPaymentDialog inherits Rectangle {
         drop-shadow-color: #00000059;
         opacity: root.shown ? 1 : 0;
         accessible-role: groupbox;
-        accessible-label: "Undo Payment Confirmation";
+        accessible-label: "Undo payment?";
 
         animate y, opacity { duration: Theme.medium; easing: ease-out; }
 
@@ -1312,14 +1319,14 @@ export component UndoPaymentDialog inherits Rectangle {
             }
 
             Text {
-                text: "Undo Payment Confirmation";
+                text: "Undo payment?";
                 font-size: Theme.text-title;
                 font-weight: Theme.weight-bold;
                 color: Theme.text;
                 wrap: word-wrap;
             }
             Text {
-                text: "Are you sure you want to reverse this payment confirmation? The tenant's payment status will return to Unpaid.";
+                text: "Undoing this payment recalculates the boarder's remaining balance.";
                 font-size: Theme.text-sub;
                 color: Theme.text-muted;
                 wrap: word-wrap;
@@ -1370,7 +1377,7 @@ export component UndoPaymentDialog inherits Rectangle {
                 }
                 AppButton {
                     horizontal-stretch: 1;
-                    text: "Confirm Undo";
+                    text: "Undo payment";
                     kind: ButtonKind.danger;
                     clicked => { root.confirm(); }
                 }
@@ -1414,7 +1421,7 @@ export component OverpaymentDialog inherits Rectangle {
         drop-shadow-color: #00000059;
         opacity: root.shown ? 1 : 0;
         accessible-role: groupbox;
-        accessible-label: "Overpayment Received!";
+        accessible-label: "Change to return";
 
         animate y, opacity { duration: Theme.medium; easing: ease-out; }
 
@@ -1448,7 +1455,7 @@ export component OverpaymentDialog inherits Rectangle {
             }
 
             Text {
-                text: "Overpayment Received!";
+                text: "Change to return";
                 font-size: Theme.text-title-lg;
                 font-weight: Theme.weight-bold;
                 color: Theme.text;
@@ -1461,7 +1468,7 @@ export component OverpaymentDialog inherits Rectangle {
                 wrap: word-wrap;
             }
             Text {
-                text: "The tenant paid " + root.amount + ", which is " + root.change + " more than the required bill of " + root.due + ".";
+                text: "Amount received: " + root.amount + ". Change to return to the boarder: " + root.change + ". Total billed for this share: " + root.due + ".";
                 font-size: Theme.text-body;
                 color: Theme.text;
                 wrap: word-wrap;

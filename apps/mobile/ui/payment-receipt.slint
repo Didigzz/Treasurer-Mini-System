@@ -1,0 +1,112 @@
+import { Theme, Tone, Icons, AppButton, ButtonKind, Banner, DetailRow, StatusPill } from "components.slint";
+import { ListCard } from "layout.slint";
+
+export component PaymentReceipt inherits VerticalLayout {
+    in property <string> tenant;
+    in property <string> bill-ref;
+    in property <string> total;
+    in property <string> received;
+    in property <string> payment-type;
+    in property <string> balance-used;
+    in property <bool> has-balance-used;
+    in property <string> change-returned;
+    in property <string> net;
+    in property <string> payment-status;
+    in property <string> change-status;
+    in property <string> recorded;
+    in property <string> returned-on;
+    in property <bool> undone;
+    in property <string> undone-reason;
+    in property <string> undone-on;
+    in property <bool> has-returned;
+    in property <bool> read-only;
+    in property <bool> can-return;
+    in property <bool> can-undo;
+    callback correct-date();
+    callback return-change();
+    callback undo();
+
+    spacing: Theme.space-4;
+
+    if root.undone : Banner {
+        text: root.undone-reason == "" ? "Undone" : "Undone — " + root.undone-reason;
+        warning: true;
+        dismissible: false;
+    }
+
+    ListCard {
+        DetailRow { label: "Boarder"; value: root.tenant; }
+        DetailRow { label: "Bill reference"; value: root.bill-ref; }
+        DetailRow { label: "Total billed for this share"; value: root.total; }
+        DetailRow { label: "Amount received"; value: root.received; }
+        DetailRow { label: "Payment method"; value: root.payment-type; }
+        if root.has-balance-used : DetailRow {
+            label: "Remaining balance used";
+            value: root.balance-used;
+        }
+        DetailRow { label: "Change"; value: root.change-returned; }
+        DetailRow { label: "Payments applied"; value: root.net; }
+        HorizontalLayout {
+            height: 44px;
+            padding-left: Theme.space-2;
+            padding-right: Theme.space-2;
+            spacing: Theme.space-2;
+            Text {
+                text: "Payment status";
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                font-size: Theme.text-sub;
+                color: Theme.text-muted;
+            }
+            StatusPill {
+                text: root.payment-status;
+                tone: Theme.status-tone(root.payment-status);
+            }
+        }
+        HorizontalLayout {
+            height: 44px;
+            padding-left: Theme.space-2;
+            padding-right: Theme.space-2;
+            spacing: Theme.space-2;
+            Text {
+                text: "Change status";
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                font-size: Theme.text-sub;
+                color: Theme.text-muted;
+            }
+            if root.change-status != "" : StatusPill {
+                text: root.change-status;
+                tone: root.change-status == "Change to return" ? Tone.warning : Tone.success;
+            }
+            if root.change-status == "" : Text {
+                text: "—";
+                vertical-alignment: center;
+                font-size: Theme.text-body;
+                font-weight: Theme.weight-semibold;
+                color: Theme.text-muted;
+            }
+        }
+        DetailRow { label: "Payment date"; value: root.recorded; }
+        if root.undone && root.undone-on != "" : DetailRow { label: "Undone on"; value: root.undone-on; }
+        if root.has-returned : DetailRow {
+            label: "Returned on";
+            value: root.returned-on;
+            tappable: !root.read-only;
+            clicked => { root.correct-date(); }
+        }
+    }
+
+    if root.can-return && !root.read-only : AppButton {
+        text: "Return change";
+        icon: Icons.undo;
+        clicked => { root.return-change(); }
+    }
+    if root.can-undo && !root.read-only : AppButton {
+        text: "Undo payment";
+        describe: "Undo payment for " + root.tenant + ", " + root.received + ", " + root.recorded;
+        icon: Icons.undo;
+        kind: ButtonKind.danger-soft;
+        clicked => { root.undo(); }
+    }
+}

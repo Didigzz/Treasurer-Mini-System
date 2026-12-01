@@ -65,11 +65,11 @@ impl App {
                         if period.bill_count == 1 { "" } else { "s" }
                     )
                     .into(),
-                    expected: money::format_money(expected, &self.currency).into(),
-                    applied: money::format_money(applied, &self.currency).into(),
-                    outstanding: money::format_money(outstanding, &self.currency).into(),
-                    cash_collected: money::format_money(cash, &self.currency).into(),
-                    online_collected: money::format_money(online, &self.currency).into(),
+                    expected: self.format_money(expected).into(),
+                    applied: self.format_money(applied).into(),
+                    outstanding: self.format_money(outstanding).into(),
+                    cash_collected: self.format_money(cash).into(),
+                    online_collected: self.format_money(online).into(),
                     progress: progress(applied, expected),
                     settled: outstanding <= 0,
                 }

@@ -23,15 +23,12 @@ impl App {
         let ui = self.ui();
         ui.set_include_archived(self.include_archived);
         ui.set_period_label(money::format_period(self.year, self.month).into());
-        ui.set_total_expected(
-            money::format_money(data.totals.expected_minor, &self.currency).into(),
-        );
-        ui.set_total_paid(money::format_money(data.totals.applied_minor, &self.currency).into());
-        ui.set_total_outstanding(
-            money::format_money(data.totals.outstanding_minor, &self.currency).into(),
-        );
+        ui.set_total_expected(self.format_money(data.totals.expected_minor).into());
+        ui.set_total_paid(self.format_money(data.totals.applied_minor).into());
+        ui.set_total_outstanding(self.format_money(data.totals.outstanding_minor).into());
         ui.set_total_change(
-            money::format_money(data.totals.change_outstanding_minor, &self.currency).into(),
+            self.format_money(data.totals.change_outstanding_minor)
+                .into(),
         );
         ui.set_total_progress(progress(
             data.totals.applied_minor,
@@ -60,13 +57,13 @@ impl App {
             .map(|item| {
                 let subtitle = match &item.bill.due_date {
                     Some(due) => format!(
-                        "{} · {} payments · due {}",
+                        "{} · Boarders: {} · due {}",
                         money::format_period(item.bill.period_year, item.bill.period_month),
                         item.shares.len(),
                         money::format_date_only(due)
                     ),
                     None => format!(
-                        "{} · {} payments",
+                        "{} · Boarders: {}",
                         money::format_period(item.bill.period_year, item.bill.period_month),
                         item.shares.len()
                     ),
@@ -74,8 +71,8 @@ impl App {
                 BillRow {
                     title: item.current_type_name.clone().into(),
                     subtitle: subtitle.into(),
-                    amount: money::format_money(item.summary.expected_minor, &self.currency).into(),
-                    paid: money::format_money(item.summary.applied_minor, &self.currency).into(),
+                    amount: self.format_money(item.summary.expected_minor).into(),
+                    paid: self.format_money(item.summary.applied_minor).into(),
                     status: item.summary.status.label().into(),
                     progress: item.summary.progress as f32,
                     review: item.summary.needs_review,
@@ -98,9 +95,8 @@ impl App {
             .map(|summary| BalanceRow {
                 name: summary.boarder_name.clone().into(),
                 initials: initials(&summary.boarder_name).into(),
-                amount: money::format_money(summary.outstanding_minor, &self.currency).into(),
-                change: money::format_money(summary.change_outstanding_minor, &self.currency)
-                    .into(),
+                amount: self.format_money(summary.outstanding_minor).into(),
+                change: self.format_money(summary.change_outstanding_minor).into(),
                 has_due: summary.outstanding_minor > 0,
                 has_change: summary.change_outstanding_minor > 0,
             })
