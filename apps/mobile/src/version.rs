@@ -1,7 +1,7 @@
 //! Release metadata for desktop builds, and the installed package version on Android.
 
-pub const VERSION_NAME: &str = "1.4.4";
-pub const VERSION_CODE: i32 = 9;
+pub const VERSION_NAME: &str = "1.4.5";
+pub const VERSION_CODE: i32 = 10;
 pub const APP_LABEL: &str = "Boarding House Treasurer";
 
 pub struct InstalledVersion {
